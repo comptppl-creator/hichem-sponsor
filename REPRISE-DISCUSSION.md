@@ -1,6 +1,6 @@
-# Reprise de discussion — Studio → clients et dettes du CRM
+# Reprise de discussion — CRM : Studio (clients et dettes) + Suivi pub
 
-Dernière mise à jour : 12/12/2026
+Dernière mise à jour : 14/12/2026
 
 ## Où est le code
 
@@ -79,7 +79,32 @@ Projets Firebase :
 - Écrire aussi le reste encaissé dans Studio équipe (paiement « Reste ») pour que son chiffre d'affaires soit complet.
 - Action GitHub qui publie automatiquement `firestore.rules` (nécessite une clé de compte de service Firebase dans les secrets GitHub).
 
+## Suivi pub (14/12/2026)
+
+Patch `crm-suivi-pub.patch` (fourni tel quel) appliqué sur `main` de `sps-dz/hichem`, **sans rien ajouter ni supprimer** :
+- commit `b49f378` « CRM : onglet « Suivi pub » (seuils de paiement avec rappel à 80 %, pixels avec recherche et copie) » ;
+- fichiers : `assets/js/pub-suivi.js` (nouveau, 238 lignes) + 1 ligne dans `index.html` (chargement du script) ;
+- tests `node --test tests/crm/*.test.mjs` : **25/25 réussis** (meta-mail, quick-client, studio-crm-link) ;
+- publié directement sur `main` ; build et déploiement GitHub Pages réussis.
+
+### Ce que fait l'onglet (Gestion → Suivi pub, admin seulement)
+
+- **Seuils de paiement** par compte publicitaire :
+  - **Meta** : bouton « Lire Meta » → lit les comptes et le solde dû (lecture seule, avec le token déjà enregistré dans « Comptes Pub ») ;
+  - **TikTok** : pas lisible depuis le navigateur → compte et solde dû saisis à la main ;
+  - on saisit le seuil ; barre de progression ; alerte à **80 %** (orange) et au seuil (rouge, « à payer ») ;
+  - rappel (message) à l'ouverture du CRM, une fois par session, si un compte est à 80 % ou plus.
+- **Mes pixels** : recherche par nom ou ID, filtre Meta/TikTok, bouton **Copier** l'ID ; « Lire Meta » récupère les pixels des comptes Meta ; import d'une liste collée (`nom ; ID ; Meta ou TikTok`, une ligne par pixel).
+- Données stockées dans les réglages du CRM (`globalConfig.ext.pubSuivi`), synchronisées comme les autres modules : **aucune nouvelle collection ni règle Firestore**.
+- Lien vers l'application Claude « Alertes sponsors et TikTok ».
+
+### À vérifier
+
+- Pas testé dans un navigateur par Claude : recharger le CRM 2 fois, ouvrir **Gestion → Suivi pub**, « Lire Meta », saisir un seuil, tester la recherche et la copie d'un pixel.
+- Le token Meta doit être enregistré dans « Comptes Pub » sur le même navigateur (il est gardé localement).
+
 ## Accès
 
 - Claude a maintenant l'**accès en écriture** à `sps-dz/hichem` (application GitHub Claude installée).
+- Claude **n'a plus accès** à `comptppl-creator/hichem-sponsor` (envoi refusé, erreur 403) : ce fichier n'y est pas encore poussé. Pour corriger : https://github.com/apps/claude/installations/select_target → **comptppl-creator** → cocher **hichem-sponsor**.
 - Claude **ne peut pas** publier les règles Firebase ni se connecter aux consoles : à faire à la main.
