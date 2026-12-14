@@ -106,5 +106,5 @@ Patch `crm-suivi-pub.patch` (fourni tel quel) appliqué sur `main` de `sps-dz/hi
 ## Accès
 
 - Claude a maintenant l'**accès en écriture** à `sps-dz/hichem` (application GitHub Claude installée).
-- Claude **n'a plus accès** à `comptppl-creator/hichem-sponsor` (envoi refusé, erreur 403) : ce fichier n'y est pas encore poussé. Pour corriger : https://github.com/apps/claude/installations/select_target → **comptppl-creator** → cocher **hichem-sponsor**.
+- Claude a de nouveau l'**accès en écriture** à `comptppl-creator/hichem-sponsor` (rétabli le 14/12/2026) : ce fichier est poussé sur la branche `claude/reprise-discussion-contexte-ummgei`.
 - Claude **ne peut pas** publier les règles Firebase ni se connecter aux consoles : à faire à la main.
