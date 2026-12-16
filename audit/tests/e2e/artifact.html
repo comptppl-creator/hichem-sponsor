@@ -192,6 +192,17 @@ form.quick{margin-top:10px}
 .seen.on{color:var(--good)}
 .ops .seen{color:var(--mut)}.ops .seen.on{color:var(--good)}
 input[type=month]{-webkit-appearance:none;appearance:none;min-height:44px}
+dialog#mapdlg{border:0;border-radius:18px;padding:0;width:min(560px,94vw);max-height:88vh;background:var(--surface);color:var(--ink);display:none;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+dialog#mapdlg[open]{display:flex}
+dialog#mapdlg::backdrop{background:rgba(0,0,0,.45)}
+.maphead{padding:16px 16px 8px}.maphead h2{margin:0 0 4px;font-size:20px}
+.maplist{overflow:auto;padding:0 16px;flex:1;min-height:80px}
+.mapitem{border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:4px;overflow-wrap:anywhere}.mapitem .row{gap:8px}
+.mapitem .ok{color:var(--good);font-size:14px}.mapitem .warn{color:var(--warn);font-size:14px;font-weight:600}
+.maprow{display:flex;gap:8px;align-items:center;margin-top:4px}.maprow select{flex:1;min-width:0;width:auto;background-color:var(--surface2)}.maprow button{flex:none}
+button.fix.todo{color:var(--warn)}
+.mapfoot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:10px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+button.linkbtn{background:none;color:var(--acc);padding:8px 0;font-weight:600;margin-right:auto}
 </style>
 </head>
 <body>
@@ -243,7 +254,7 @@ const money=(v,cur='USD')=>{if(!Number.isFinite(v))return '—';let r=Math.round
 const cents=v=>Math.round((Number(v)||0)*100);
 const num=m=>{const v=m&&typeof m==='object'?m.value:m;const n=parseFloat(v);return isNaN(n)?0:n};
 
-const state={tab:'alertes',mcp:undefined,db:undefined,data:new Map(),fresh:new Set(),resolved:{},limits:{},loading:false,done:0,accounts:[],accountsError:'',billing:{},ops:[],dbReady:false,dbError:'',tt:[],ttError:'',spendSince:new Map(),stamp:null,open:new Set(),pix:{key:null,loading:false,list:[],errors:[],q:'',plat:''},sample:null,chat:[],draft:'',busy:null,chatErr:'',detail:null,ana:new Map(),drafts:{},opsDeleted:[],audit:[],dbFatal:false,accountsRead:false,forceSpend:0,armed:null,cards:{},cardOps:[],cardOpsDeleted:[],cardsReady:{cards:false,cardops:false},cardsError:'',busyForms:new Set(),auditLost:0,cardOpen:null,payOrder:null,tabSeq:0,lastModel:null,gen:0,coll:{},settings:null,clientBills:{},receipts:[],receiptsDeleted:[],reminders:[],cspend:new Map()};
+const state={tab:'alertes',mcp:undefined,db:undefined,data:new Map(),fresh:new Set(),resolved:{},limits:{},loading:false,done:0,accounts:[],accountsError:'',billing:{},ops:[],dbReady:false,dbError:'',tt:[],ttError:'',spendSince:new Map(),stamp:null,open:new Set(),pix:{key:null,loading:false,list:[],errors:[],q:'',plat:''},sample:null,chat:[],draft:'',busy:null,chatErr:'',detail:null,ana:new Map(),drafts:{},opsDeleted:[],audit:[],dbFatal:false,accountsRead:false,forceSpend:0,armed:null,cards:{},cardOps:[],cardOpsDeleted:[],cardsReady:{cards:false,cardops:false},cardsError:'',busyForms:new Set(),auditLost:0,cardOpen:null,payOrder:null,tabSeq:0,lastModel:null,gen:0,coll:{},settings:null,clientBills:{},receipts:[],receiptsDeleted:[],reminders:[],cspend:new Map(),pageMap:{},mapSel:{},mapOpen:false,mapAll:false,mapAsked:false};
 
 /* ---------- temps ---------- */
 function parts(tz,date=new Date()){
@@ -1422,7 +1433,7 @@ function viewPayments(box){
   if(pending||unset||manual||(!fa()&&(state.accountsError||state.ttError)))flags.append(chip('o','warn','Total partiel'));
   const fmt=o=>Object.entries(o).map(([c,v])=>money(v,c)).join(' + ');
   add(top,el('div','mut','À payer à Meta et TikTok'+(fa()?'':' (comptes configurés)')),el('div','big',fmt(owed)||(done?money(0,(rows[0]||{a:{}}).a.cur):'—')),
-    owed.USD&&rate()?el('div','mut','≈ '+da(owed.USD*rate())):null,
+    Object.keys(owed).length&&daOf(owed)!==null?el('div','mut','≈ '+da(daOf(owed))):null,
     Object.keys(adv).length?el('div','mut','Avances chez Meta/TikTok (déjà payé en trop) : '+fmt(adv)):null,
     el('div','mut',done+' compte(s) calculé(s) sur '+rows.length),
     flags,
@@ -1620,97 +1631,260 @@ const inDa=v=>rate()?' (≈ '+da(v*rate())+')':'';
 const hid=k=>'c'+[...String(k)].reduce((h,ch)=>(Math.imul(h,31)+ch.charCodeAt(0))>>>0,7).toString(36);
 const monthStart=()=>today().slice(0,8)+'01';
 
-/* --- facturation clients : dépense des campagnes du client depuis une date, + marge, − encaissements --- */
-/* une lecture par date de départ distincte et par compte (campagnes triées par dépense, arrêt à la première à 0) */
-const CSPEND_TTL=10*60000;
+/* --- facturation clients : dépense par page Facebook (ou campagne TikTok) confirmée par vous, + marge, − encaissements, par devise --- */
+/* chaque dépense est rattachée à un client seulement après votre confirmation (fenêtre « Confirmer les pages ») :
+   Meta : pub → créa → page Facebook (nom de page comparé au nom de campagne) ; TikTok : par campagne */
+const CSPEND_TTL=10*60000,PAGE_TTL=24*3600000,MULTI='*';
+const CURS=['USD','EUR'];
+const rateEur=()=>{const r=state.settings&&Number(state.settings.rateEur);return r>0?r:null};
+const rateOf=c=>c==='USD'?rate():c==='EUR'?rateEur():null;
+const moneyList=(o,zero)=>{const l=CURS.filter(c=>Math.abs(o[c]||0)>=.005).map(c=>money(o[c],c));return l.length?l.join(' + '):(zero||money(0,'USD'))};
+/* équivalent DA d'un montant par devise ; null si un taux manque */
+const daOf=o=>{let t=0;for(const c of CURS){const v=o[c]||0;if(Math.abs(v)<.005)continue;const r=rateOf(c);if(!r)return null;t+=v*r}return t};
+const inDaOf=o=>{const v=daOf(o);return v===null||Math.abs(v)<.5?'':' (≈ '+da(v)+')'};
+async function metaPages(acc){
+  const m=new Map();let cursor;
+  for(let i=0;i<10;i++){
+    const p=await call('ads_get_ad_account_pages',{ad_account_id:acc,client_conversation_id:CID,limit:100,...(cursor?{cursor}:{})},false,SERVER,PAGE_TTL);
+    for(const x of (p&&p.pages)||[])if(x&&x.page_id)m.set(String(x.page_id),String(x.page_name||'').trim());
+    cursor=p&&p.next_cursor;if(!cursor)break;
+  }
+  return m;
+}
+async function creativePages(ids){
+  const out=new Map(),u=[...new Set(ids.map(String))].sort();
+  for(let i=0;i<u.length;i+=100){
+    const p=await call('ads_get_creatives',{creative_ids:u.slice(i,i+100),fields:['page_id'],client_conversation_id:CID},false,SERVER,PAGE_TTL);
+    for(const c of (p&&p.ad_creatives)||[])if(c&&c.id&&c.page_id)out.set(String(c.id),String(c.page_id));
+  }
+  return out;
+}
+/* unités de dépense : compte + campagne + page (Meta) ; compte + campagne (TikTok) */
 function clientSpend(since){
   if(!state.mcp)return null;
   let e=state.cspend.get(since);
   if(e&&(e.loading||Date.now()-e.at<CSPEND_TTL||(e.error&&Date.now()-e.at<60000)))return e;
-  e={loading:true,at:Date.now(),by:new Map(),errors:[],done:0};state.cspend.set(since,e);
+  e={loading:true,at:Date.now(),units:new Map(),errors:[],done:0,since};state.cspend.set(since,e);
   (async()=>{
     const until=today(),accs=allAccounts().filter(queryable);
     await Promise.all(accs.map(async a=>{
       try{
-        let rows=[];
+        const put=(cid,cname,pid,page,spend)=>{if(!(spend>0))return;const uk=a.id+'|'+cid+'|'+pid;let u=e.units.get(uk);
+          if(!u)e.units.set(uk,u={acc:a.id,accName:a.name,tt:!!a.tt,cur:a.cur,cid:String(cid),cname:String(cname||'').replace(/[\u200e\u200f]/g,'').trim(),pid,page,spend:0});u.spend+=spend};
         if(a.tt){
           const names=new Map();const d=state.data.get(a.id);
           for(const k of ['today','yesterday','hist','week'])for(const x of (d&&d[k])||[])if(x&&x.campaign_id)names.set(String(x.campaign_id),x.campaign||x.name);
           for(let from=since,n=0;from<=until&&n<6;from=dayMinus(from,-365),n++){
             const end=dayMinus(from,-364);
             const l=await ttList('report_integrated_get',{advertiser_id:a.id,report_type:'BASIC',data_level:'AUCTION_CAMPAIGN',dimensions:['campaign_id'],metrics:['spend','campaign_name'],start_date:from,end_date:end<until?end:until},false);
-            for(const r of l||[])rows.push({name:(r.metrics&&r.metrics.campaign_name)||names.get(String(r.dimensions.campaign_id))||'Campagne '+r.dimensions.campaign_id,spend:num(r.metrics&&r.metrics.spend)});
+            for(const r of l||[]){const cid=r.dimensions&&r.dimensions.campaign_id;put(cid,(r.metrics&&r.metrics.campaign_name)||names.get(String(cid))||'Campagne '+cid,'','',num(r.metrics&&r.metrics.spend))}
           }
         }else{
-          const l=await withTimeout(entities(a.id,{level:'campaign',fields:['name','amount_spent'],time_range:JSON.stringify({since,until}),stopZero:true},false,CSPEND_TTL),60000);
-          rows=l.map(r=>({name:r.name||'',spend:num(r.amount_spent)}));
+          const l=await withTimeout(entities(a.id,{level:'ad',fields:['campaign_id','campaign_name','creative_id','amount_spent'],time_range:JSON.stringify({since,until}),stopZero:true},false,CSPEND_TTL),90000);
+          const sp=l.filter(r=>num(r.amount_spent)>0);
+          const [cp,pages]=await Promise.all([withTimeout(creativePages(sp.map(r=>r.creative_id).filter(Boolean)),90000),withTimeout(metaPages(a.id),60000).catch(()=>new Map())]);
+          for(const r of sp){const pid=r.creative_id?cp.get(String(r.creative_id))||'':'';put(r.campaign_id,r.campaign_name,pid,pid?(pages.get(pid)||'Page '+pid):'',num(r.amount_spent))}
         }
-        for(const r of rows){if(!(r.spend>0))continue;const k=key(r.name);let c=e.by.get(k);if(!c)e.by.set(k,c={});c[a.cur]=(c[a.cur]||0)+r.spend}
       }catch(x){e.errors.push(a.name+' : '+friendly(x,a.tt?TT:SERVER))}
       e.done++;
     }));
+    for(const u of e.units.values())u.spend=Math.round(u.spend*100)/100;
     e.loading=false;e.at=Date.now();render();
   })();
   return e;
 }
+/* à qui appartient une unité : client confirmé (clé), '' = pas à facturer, null = à confirmer */
+const groupId=u=>u.pid&&!(state.pageMap['p'+u.pid]&&state.pageMap['p'+u.pid].client===MULTI)?'p'+u.pid:'c'+u.acc+'_'+u.cid;
+function owner(u){const m=state.pageMap[groupId(u)];return m?m.client:null}
+/* client reconnu à partir d'un nom (page ou campagne) */
+function matchClient(name,clients){
+  if(!name)return null;const k=key(name),f=k.replace(/ /g,'');if(f.length<3)return null;
+  const ex=clients.find(c=>c.key===k||c.key.replace(/ /g,'')===f);if(ex)return ex.key;
+  const l=[...new Set(clients.filter(c=>{const cf=c.key.replace(/ /g,'');return cf.length>=4&&f.length>=4&&(cf.startsWith(f)||f.startsWith(cf))}).map(c=>c.key))];
+  return l.length===1?l[0]:null;
+}
+function clientList(){
+  const m=new Map();for(const c of (state.lastModel&&state.lastModel.clients)||[])m.set(c.key,c.name);
+  for(const [k,v] of Object.entries(state.clientBills))if(!m.has(k))m.set(k,v.name||k);
+  return [...m.entries()].map(([key,name])=>({key,name})).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+}
+/* groupes à confirmer (ou tous) : une page Facebook, ou une campagne (TikTok, sans page, page partagée) */
+function mapGroups(all){
+  const g=new Map(),clients=clientList();
+  for(const e of state.cspend.values()){if(e.loading)continue;for(const u of e.units.values()){
+    const id=groupId(u);let x=g.get(id);
+    if(!x)g.set(id,x={id,kind:id[0]==='p'?'page':'camp',pid:u.pid,page:u.page,acc:u.acc,accName:u.accName,tt:u.tt,cid:u.cid,cname:u.cname,camps:new Map(),spend:{}});
+    x.camps.set(u.acc+'|'+u.cid,u.cname);
+  }}
+  /* dépense affichée : la plus longue période lue (date de départ la plus ancienne) */
+  const oldest=[...state.cspend.values()].filter(e=>!e.loading).sort((a,b)=>a.since.localeCompare(b.since))[0];
+  if(oldest)for(const u of oldest.units.values()){const x=g.get(groupId(u));if(x)x.spend[u.cur]=(x.spend[u.cur]||0)+u.spend}
+  const out=[];
+  for(const x of g.values()){
+    const cur=state.pageMap[x.id];if(!all&&cur)continue;
+    const cn=[...x.camps.values()],pk=x.kind==='page'?matchClient(x.page,clients):null,ck=[...new Set(cn.map(n=>matchClient(n,clients)).filter(Boolean))];
+    let prop='',how='none';
+    if(pk&&ck.length&&ck.every(k=>k===pk)){prop=pk;how='agree'}
+    else if(pk){prop=pk;how=ck.length?'conflict':'page'}
+    else if(ck.length===1){prop=ck[0];how=x.kind==='page'?'camp-only':'camp'}
+    else if(ck.length>1)how='many';
+    out.push({...x,cn,pk,ck,prop,how,cur:cur?cur.client:undefined});
+  }
+  const tot=x=>CURS.reduce((t,c)=>t+(x.spend[c]||0),0);
+  return out.sort((a,b)=>tot(b)-tot(a));
+}
 function clientBill(k){
   const cfg=state.clientBills[k];if(!cfg)return null;
-  const sp=clientSpend(cfg.since),spend=sp&&!sp.loading?(sp.by.get(k)||{}):null;
-  const usd=spend?Math.round((spend.USD||0)*100)/100:null,other=spend?Object.entries(spend).filter(([c])=>c!=='USD'):[];
-  const marge=Number(cfg.marge)||0;
+  const sp=clientSpend(cfg.since),loading=!sp||sp.loading;
+  const spend={},pending={};let pendingN=0;const groups=new Map();
+  if(!loading)for(const u of sp.units.values()){const o=owner(u);
+    if(o===k){spend[u.cur]=(spend[u.cur]||0)+u.spend;const gid=groupId(u);groups.set(gid,u.pid&&gid[0]==='p'?u.page:u.cname)}
+    else if(o===null||o===undefined){pending[u.cur]=(pending[u.cur]||0)+u.spend;pendingN++}}
+  const marge=Number(cfg.marge)||0,r2=v=>Math.round(v*100)/100;
   const recs=state.receipts.filter(r=>r.client===k&&r.date>=cfg.since);
-  const r0=rate();let recvUsd=0,unknown=0;
-  for(const r of recs){if(r.cur==='USD')recvUsd+=r.amount;else{const rr=Number(r.rate)||r0;if(rr)recvUsd+=r.amount/rr;else unknown++}}
-  const billed=usd===null?null:Math.round(usd*(1+marge/100)*100)/100;
-  return {cfg,since:cfg.since,marge,spend:usd,other,billed,margin:usd===null?null:Math.round(usd*marge)/100,received:Math.round(recvUsd*100)/100,recs,unknown,
-    left:billed===null?null:Math.round((billed-recvUsd)*100)/100,loading:!sp||sp.loading,errors:sp?sp.errors:[]};
+  const received={};let unknown=0;
+  for(const r of recs){
+    if(r.cur==='USD'||r.cur==='EUR')received[r.cur]=(received[r.cur]||0)+r.amount;
+    else{const to=r.to==='EUR'?'EUR':'USD',rr=Number(r.rate)||rateOf(to);if(rr)received[to]=(received[to]||0)+r.amount/rr;else unknown++}
+  }
+  const billed={},margin={},left={};
+  for(const c of CURS){const s=spend[c]||0,rc=received[c]||0;if(s<.005&&rc<.005)continue;billed[c]=r2(s*(1+marge/100));margin[c]=r2(s*marge/100);left[c]=r2(billed[c]-rc);received[c]=r2(rc);spend[c]=r2(s)}
+  const main=CURS.slice().sort((a,b)=>(billed[b]||0)-(billed[a]||0))[0];
+  return {cfg,since:cfg.since,marge,spend:loading?null:spend,billed:loading?null:billed,margin:loading?null:margin,received,left:loading?null:left,recs,unknown,main,
+    pending,pendingN,groups:[...groups.values()],loading,errors:sp?sp.errors:[]};
 }
 function billTotals(){
-  let left=0,margin=0,n=0,loading=false;
-  for(const k of Object.keys(state.clientBills)){const b=clientBill(k);if(!b)continue;if(b.left===null){loading=true;continue}n++;left+=Math.max(0,b.left);margin+=b.margin}
-  return {left,margin,n,loading};
+  const left={},margin={};let n=0,loading=false,pendingN=0;
+  for(const k of Object.keys(state.clientBills)){const b=clientBill(k);if(!b)continue;if(b.loading){loading=true;continue}n++;pendingN=Math.max(pendingN,b.pendingN);
+    for(const c of CURS){if(b.left[c]>0)left[c]=(left[c]||0)+b.left[c];if(b.margin[c])margin[c]=(margin[c]||0)+b.margin[c]}}
+  return {left,margin,n,loading,pendingN,any:CURS.some(c=>(left[c]||0)>=.005)};
 }
 function billBox(m){
   const box=el('div','box');
   const t=billTotals();
   add(box,el('div','card-h','Facturation clients'));
-  if(collErr('clientbill')||collErr('receipts')){box.append(note('Facturation non lue : '+(collErr('clientbill')||collErr('receipts'))));return box}
-  if(!collOk('clientbill')||!collOk('receipts')){box.append(el('div','mut','Lecture…'));return box}
+  if(collErr('clientbill')||collErr('receipts')||collErr('pagemap')){box.append(note('Facturation non lue : '+(collErr('clientbill')||collErr('receipts')||collErr('pagemap'))));return box}
+  if(!collOk('clientbill')||!collOk('receipts')||!collOk('pagemap')){box.append(el('div','mut','Lecture…'));return box}
   if(!Object.keys(state.clientBills).length){box.append(el('div','mut','Ouvrez un client ci-dessous et réglez sa facturation (date de départ, marge) pour suivre ce qu\'il vous doit.'));return box}
-  add(box,el('div','big',money(t.left,'USD')),el('div','mut','Reste à encaisser sur '+t.n+' client(s)'+inDa(t.left)+(t.loading?' · calcul en cours…':'')),
-    el('div','mut','Marge depuis les dates de départ : '+money(t.margin,'USD')+inDa(t.margin)));
-  const rows=Object.keys(state.clientBills).map(k=>({k,b:clientBill(k),c:m.clients.find(c=>c.key===k)})).filter(x=>x.b&&x.b.left>0.005).sort((x,y)=>y.b.left-x.b.left).slice(0,5);
-  for(const x of rows){const bt=el('button','linkrow');bt.type='button';add(bt,el('span','',(x.c&&x.c.name)||x.b.cfg.name||x.k),el('span','num',money(x.b.left,'USD')));
+  add(box,el('div','big',moneyList(t.left)),el('div','mut','Reste à encaisser sur '+t.n+' client(s)'+inDaOf(t.left)+(t.loading?' · calcul en cours…':'')),
+    el('div','mut','Marge depuis les dates de départ : '+moneyList(t.margin)+inDaOf(t.margin)));
+  const pend=t.loading?[]:mapGroups(false);
+  if(pend.length){const b=el('button','fix todo','Confirmer '+pend.length+' page(s) ou campagne(s) avant de facturer');b.type='button';b.addEventListener('click',()=>openMap(false));box.append(b)}
+  else if(!t.loading){const b=el('button','linkbtn','Pages des clients');b.type='button';b.addEventListener('click',()=>openMap(true));box.append(b)}
+  const rows=Object.keys(state.clientBills).map(k=>({k,b:clientBill(k),c:m.clients.find(c=>c.key===k)})).filter(x=>x.b&&x.b.left&&CURS.some(c=>(x.b.left[c]||0)>0.005))
+    .sort((x,y)=>(daOf(y.b.left)||y.b.left.USD||0)-(daOf(x.b.left)||x.b.left.USD||0)).slice(0,5);
+  for(const x of rows){const bt=el('button','linkrow');bt.type='button';add(bt,el('span','',(x.c&&x.c.name)||x.b.cfg.name||x.k),el('span','num',moneyList(x.b.left)));
     bt.addEventListener('click',()=>{state.open.add(x.k);render();setTimeout(()=>{const d=document.querySelector('[data-client="'+CSS.escape(x.k)+'"]');if(d)d.scrollIntoView({block:'start'})},60)});box.append(bt)}
+  /* fenêtre de confirmation : proposée une fois par visite dès qu'il y a des pages non confirmées */
+  if(pend.length&&!state.mapAsked&&state.tab==='clients'){state.mapAsked=true;setTimeout(()=>openMap(false),80)}
   return box;
+}
+/* --- fenêtre « Confirmer les pages » --- */
+function openMap(all){
+  let d=$('mapdlg');
+  if(!d){d=el('dialog');d.id='mapdlg';d.setAttribute('aria-labelledby','mapttl');document.body.append(d);
+    d.addEventListener('close',()=>{state.mapOpen=false;render()});d.addEventListener('click',e=>{if(e.target===d)d.close()})}
+  state.mapAll=!!all;state.mapOpen=true;fillMap();
+  if(!d.open){try{d.showModal()}catch(e){d.setAttribute('open','')}}
+}
+function fillMap(){
+  const d=$('mapdlg');if(!d)return;
+  /* ne pas reconstruire pendant qu'un menu est ouvert (iPhone) : on le fera à la sortie */
+  const a=document.activeElement;if(a&&a.tagName==='SELECT'&&d.contains(a)){if(!a.dataset.wait){a.dataset.wait='1';a.addEventListener('blur',()=>setTimeout(()=>{if(state.mapOpen)fillMap()},0),{once:true})}return}
+  const keepScroll=d.querySelector('.maplist')?d.querySelector('.maplist').scrollTop:0;
+  d.textContent='';
+  const clients=clientList(),name=k=>{const c=clients.find(c=>c.key===k);return c?c.name:k};
+  const L=mapGroups(state.mapAll),sel=state.mapSel||(state.mapSel={});
+  const head=add(el('div','maphead'),add(el('h2','',state.mapAll?'Pages des clients':'Confirmer les pages'),null),el('div','mut','Chaque dépense est facturée au client que vous confirmez ici. Le nom de la page Facebook est comparé au nom des campagnes.'));
+  head.querySelector('h2').id='mapttl';
+  const msg=here('map');if(msg)head.append(msg);
+  const list=el('div','maplist');
+  if(!L.length)list.append(el('div','mut',state.mapAll?'Aucune dépense lue pour les clients suivis.':'Tout est confirmé.'));
+  const agree=[];
+  for(const g of L){
+    const card=el('div','mapitem'),title=g.kind==='page'?'Page : '+g.page:(g.tt?'Campagne TikTok : ':g.pid?'Campagne (page partagée) : ':'Campagne sans page : ')+g.cname;
+    add(card,add(el('div','row'),el('strong','',title),el('span','num',moneyList(g.spend))),el('div','mut',g.accName+(g.kind==='page'?' · campagnes : '+g.cn.slice(0,4).join(', ')+(g.cn.length>4?' +'+(g.cn.length-4):''):'')));
+    const hint=g.how==='agree'?'✓ Page et campagne indiquent le même client : '+name(g.prop)
+      :g.how==='conflict'?'⚠ La page indique '+name(g.pk)+', la campagne indique '+g.ck.map(name).join(', ')
+      :g.how==='page'?'Client reconnu par le nom de page : '+name(g.prop)
+      :g.how==='camp-only'?'⚠ Nom de page non reconnu ; la campagne indique '+name(g.prop)
+      :g.how==='camp'?'Client reconnu par le nom de campagne : '+name(g.prop)
+      :g.how==='many'?'⚠ Plusieurs clients possibles : '+g.ck.map(name).join(', '):'Aucun client reconnu';
+    card.append(el('div',g.how==='agree'?'ok':g.how==='none'||g.how==='page'||g.how==='camp'?'mut':'warn',hint));
+    const s=el('select');s.setAttribute('aria-label','Client pour '+title);
+    add(s,new Option('— Choisir le client —',''),new Option('Pas à facturer','-'));
+    if(g.kind==='page')s.append(new Option('Plusieurs clients sur cette page (choisir par campagne)',MULTI));
+    for(const c of clients)s.append(new Option(c.name,c.key));
+    const cur=g.cur!==undefined?(g.cur===''?'-':g.cur):undefined;
+    s.value=sel[g.id]!==undefined?sel[g.id]:cur!==undefined?cur:g.prop;
+    s.addEventListener('change',()=>{sel[g.id]=s.value});
+    const ok=el('button','pri',g.cur!==undefined?'Modifier':'Confirmer');ok.type='button';
+    ok.addEventListener('click',()=>confirmMap([[g,s.value]]));
+    card.append(add(el('div','maprow'),s,ok));
+    if(g.cur===undefined&&g.how==='agree')agree.push(g);
+    list.append(card);
+  }
+  const foot=el('div','mapfoot');
+  if(agree.length>1){const b=el('button','sec','Confirmer les '+agree.length+' concordantes');b.type='button';b.addEventListener('click',()=>confirmMap(agree.map(g=>[g,sel[g.id]!==undefined?sel[g.id]:g.prop])));foot.append(b)}
+  const t=el('button','linkbtn',state.mapAll?'Voir seulement les pages à confirmer':'Voir aussi les pages déjà confirmées');t.type='button';t.addEventListener('click',()=>{state.mapAll=!state.mapAll;fillMap()});
+  const c=el('button','sec','Fermer');c.type='button';c.addEventListener('click',()=>d.close());
+  add(foot,t,c);
+  add(d,head,list,foot);
+  list.scrollTop=keepScroll;
+}
+function confirmMap(pairs){
+  pairs=pairs.filter(([,v])=>v!=='');
+  if(!pairs.length)return say('Choisissez un client.','map');
+  if(!collOk('pagemap'))return say('Correspondances non lues : réessayez.','map');
+  const clients=clientList();
+  write(async()=>{
+    for(const [g,v] of pairs){
+      const client=v==='-'?'':v,rec={kind:g.kind,client,clientName:client&&client!==MULTI?(clients.find(c=>c.key===client)||{}).name||client:'',
+        label:g.kind==='page'?g.page:g.cname,...(g.kind==='page'?{pid:g.pid}:{acc:g.acc,cid:g.cid}),at:Date.now()};
+      const before=state.pageMap[g.id];
+      await state.db.collection('pagemap').doc(g.id).set(rec);
+      audit('pages','correspondance',before?{label:before.label,client:before.client}:null,{label:rec.label,client:rec.client});
+      if(state.mapSel)delete state.mapSel[g.id];
+    }
+    toast('✓ '+pairs.length+' correspondance(s) enregistrée(s)');
+  },{at:'map'});
 }
 function billSection(c){
   const wrap=el('div','bill'),k=c.key,cfg=state.clientBills[k],b=clientBill(k),at='client:'+k;
-  if(!collOk('clientbill')||!collOk('receipts'))return null;
+  if(!collOk('clientbill')||!collOk('receipts')||!collOk('pagemap'))return null;
   wrap.append(el('div','card-h','Facturation'));
   const msg=here(at);if(msg)wrap.append(msg);
   if(b){
     if(b.loading)wrap.append(el('div','mut','Lecture de la dépense depuis le '+b.since+'…'));
     else{
-      add(wrap,add(el('div','row'),el('span','',b.left>=0?'Reste à encaisser':'Avance du client'),el('strong','num',money(Math.abs(b.left),'USD'))),
-        el('div','mut num','Dépense '+money(b.spend,'USD')+' + marge '+b.marge+' % = '+money(b.billed,'USD')+' · encaissé '+money(b.received,'USD')+inDa(b.left)),
-        el('div','mut','Depuis le '+b.since+' · votre marge : '+money(b.margin,'USD')));
-      if(b.other.length)wrap.append(el('div','mut','Dépense hors USD non comptée : '+b.other.map(([c,v])=>money(v,c)).join(' + ')+'.'));
-      if(b.unknown)wrap.append(el('div','mut',b.unknown+' encaissement(s) en DA sans taux : saisissez le taux du dollar (onglet Paiements).'));
+      const any=CURS.filter(x=>b.billed[x]!==undefined);
+      if(!any.length)wrap.append(el('div','mut','Aucune dépense confirmée pour ce client depuis le '+b.since+'.'));
+      for(const x of any){
+        const l=b.left[x];
+        add(wrap,add(el('div','row'),el('span','',(l>=0?'Reste à encaisser':'Avance du client')+(any.length>1?' ('+x+')':'')),el('strong','num',money(Math.abs(l),x))),
+          el('div','mut','Dépense '+money(b.spend[x]||0,x)+' + marge '+b.marge+' % = '+money(b.billed[x],x)+' · encaissé '+money(b.received[x]||0,x)+(rateOf(x)?' (≈ '+da(l*rateOf(x))+')':'')));
+      }
+      if(any.length)wrap.append(el('div','mut','Depuis le '+b.since+' · votre marge : '+moneyList(b.margin)));
+      if(b.groups.length)wrap.append(el('div','mut','Pages et campagnes comptées : '+b.groups.slice(0,6).join(', ')+(b.groups.length>6?' +'+(b.groups.length-6):'')));
+      if(b.pendingN){const bt=el('button','fix todo','À confirmer : '+moneyList(b.pending)+' de dépense sans client confirmé');bt.type='button';bt.addEventListener('click',()=>openMap(false));wrap.append(bt)}
+      if(b.unknown)wrap.append(el('div','mut',b.unknown+' encaissement(s) en DA sans taux : saisissez le taux (onglet Paiements).'));
       if(b.errors.length)wrap.append(el('div','mut','Comptes non lus : '+b.errors.join(' ; ')));
     }
-    /* encaissement */
-    const dk='rc:'+k+':',f=el('form'),amt=inp('number','',{step:'0.01',required:true,inputMode:'decimal',placeholder:'0'},dk+'a'),cur=el('select'),date=inp('date',today(),{required:true,max:today()},dk+'d'),nt=inp('text','',{placeholder:'Note (facultatif)',maxLength:80},dk+'n');
-    add(cur,new Option('DA','DZD'),new Option('$','USD'));selectDraft(cur,dk+'c');f.id='rcf'+hid(k);
+    /* encaissement : en $, en € ou en DA (converti vers $ ou € au taux du jour) */
+    const dk='rc:'+k+':',f=el('form'),amt=inp('number','',{step:'0.01',required:true,inputMode:'decimal',placeholder:'0'},dk+'a'),cur=el('select'),to=el('select'),date=inp('date',today(),{required:true,max:today()},dk+'d'),nt=inp('text','',{placeholder:'Note (facultatif)',maxLength:80},dk+'n');
+    add(cur,new Option('DA','DZD'),new Option('$','USD'),new Option('€','EUR'));selectDraft(cur,dk+'c');f.id='rcf'+hid(k);
+    add(to,new Option('en $','USD'),new Option('en €','EUR'));to.value=state.drafts[dk+'t']||b.main||'USD';to.addEventListener('change',()=>{state.drafts[dk+'t']=to.value});
+    const tf=field('Déduire',to);tf.hidden=cur.value!=='DZD';cur.addEventListener('change',()=>{tf.hidden=cur.value!=='DZD'});
     const nf=field('Note',nt);nf.className='wide';const go=el('button','pri','Encaisser');if(state.busyForms.has(dk))go.disabled=true;
-    add(f,field('Montant reçu',amt),field('Devise',cur),field('Date',date),nf,go);
+    add(f,field('Montant reçu',amt),field('Devise',cur),tf,field('Date',date),nf,go);
     f.addEventListener('submit',e=>{e.preventDefault();document.activeElement&&document.activeElement.blur();const v=Number(amt.value);
       if(amt.value===''||!Number.isFinite(v)||v<=0||v>=1e10)return say('Saisissez le montant reçu.',at);
       if(!DAY.test(date.value)||date.value>today())return say('Date invalide.',at);
-      if(cur.value==='DZD'&&!rate())return say('Saisissez d\'abord le taux du dollar (onglet Paiements) pour convertir les DA.',at);
-      const rec={client:k,name:c.name,date:date.value,amount:Math.round(v*100)/100,cur:cur.value,...(cur.value==='DZD'?{rate:rate()}:{}),note:nt.value.trim().slice(0,80),createdAt:Date.now()},oid=draftId(dk);
+      const t2=to.value==='EUR'?'EUR':'USD';
+      if(cur.value==='DZD'&&!rateOf(t2))return say('Saisissez d\'abord le taux '+(t2==='EUR'?'de l\'euro':'du dollar')+' (onglet Paiements) pour convertir les DA.',at);
+      const rec={client:k,name:c.name,date:date.value,amount:Math.round(v*100)/100,cur:cur.value,...(cur.value==='DZD'?{to:t2,rate:rateOf(t2)}:{}),note:nt.value.trim().slice(0,80),createdAt:Date.now()},oid=draftId(dk);
       write(async()=>{await state.db.collection('receipts').doc(oid).set(rec);audit('client:'+k,'encaissement',null,rec);clearDrafts(dk);
-        toast('✓ Encaissé '+(rec.cur==='USD'?money(rec.amount,'USD'):da(rec.amount))+' · '+c.name,()=>removeReceipt({id:oid,...rec}))},{lock:dk,at})});
+        toast('✓ Encaissé '+recLabel(rec)+' · '+c.name,()=>removeReceipt({id:oid,...rec}))},{lock:dk,at})});
     wrap.append(f);
     if(b.recs.length){
       const tl=el('div','ops');
@@ -1718,7 +1892,7 @@ function billSection(c){
         const dkey='dr'+r.id,del=el('button','',armed(dkey)?'Confirmer ?':'Supprimer');del.type='button';
         del.setAttribute('aria-label','Supprimer l\'encaissement du '+r.date);
         del.addEventListener('click',()=>{if(!armed(dkey)){arm(dkey);return render()}state.armed=null;removeReceipt(r)});
-        tl.append(add(el('div'),add(el('div'),add(el('div','row'),el('span','','Encaissement'),el('strong','num',r.cur==='USD'?money(r.amount,'USD'):da(r.amount))),el('div','mut',r.date+(r.rate?' · taux '+r.rate:'')+(r.note?' · '+r.note:''))),del));
+        tl.append(add(el('div'),add(el('div'),add(el('div','row'),el('span','','Encaissement'),el('strong','num',recLabel(r))),el('div','mut',r.date+(r.rate?' · '+(r.to==='EUR'?'€':'$')+' à '+r.rate+' DA':'')+(r.note?' · '+r.note:''))),del));
       }
       wrap.append(tl);
     }
@@ -1728,7 +1902,7 @@ function billSection(c){
       g.append(el('summary','','Supprimés ('+gone.length+')'));const tl=el('div','ops');
       for(const r of gone){const bt=el('button','','Restaurer');bt.type='button';bt.style.color='var(--acc)';
         bt.addEventListener('click',()=>write(async()=>{const{id,deleted,deletedAt,...rest}=r;await state.db.collection('receipts').doc(r.id).set(rest);audit('client:'+k,'restauration',null,rest)},{at}));
-        tl.append(add(el('div'),add(el('div'),add(el('div','row'),el('span','','Encaissement'),el('strong','num',r.cur==='USD'?money(r.amount,'USD'):da(r.amount))),el('div','mut',r.date)),bt))}
+        tl.append(add(el('div'),add(el('div'),add(el('div','row'),el('span','','Encaissement'),el('strong','num',recLabel(r))),el('div','mut',r.date)),bt))}
       g.append(tl);wrap.append(g);
     }
   }
@@ -1742,13 +1916,14 @@ function billSection(c){
       if(!DAY.test(since.value)||since.value>today())return say('Date de départ invalide.',at);
       if(mg.value===''||!Number.isFinite(v)||v<0||v>1000)return say('Marge entre 0 et 1000 %.',at);
       const rec={key:k,name:c.name,since:since.value,marge:v,at:Date.now()};
-      write(async()=>{await state.db.collection('clientbill').doc(hid(k)).set(rec);audit('client:'+k,'facturation',cfg?{since:cfg.since,marge:cfg.marge}:null,{since:rec.since,marge:v});clearDrafts(dk);state.open.delete(sk)},{lock:dk,at})});
+      write(async()=>{await state.db.collection('clientbill').doc(hid(k)).set(rec);audit('client:'+k,'facturation',cfg?{since:cfg.since,marge:cfg.marge}:null,{since:rec.since,marge:v});clearDrafts(dk);state.open.delete(sk);state.mapAsked=false},{lock:dk,at})});
     add(set,el('summary','',cfg?'Réglage : depuis le '+cfg.since+' · marge '+cfg.marge+' %':'Suivre la facturation de ce client'),f,
-      el('div','mut','À facturer = dépense pub des campagnes du client depuis cette date × (1 + marge). Les encaissements en DA sont convertis au taux du jour de l\'encaissement.'));
+      el('div','mut','À facturer = dépense pub des pages et campagnes confirmées pour ce client depuis cette date × (1 + marge), dans la devise du compte ($ ou €). Les encaissements en DA sont convertis au taux du jour de l\'encaissement.'));
     wrap.append(set);
   }
   return wrap;
 }
+const recLabel=r=>r.cur==='USD'||r.cur==='EUR'?money(r.amount,r.cur):da(r.amount)+(r.to==='EUR'?' → €':'');
 function removeReceipt(r){
   write(async()=>{const{id,...rest}=r;await state.db.collection('receipts').doc(r.id).set({...rest,deleted:true,deletedAt:Date.now()});audit('client:'+r.client,'suppression',rest,null);toast('Encaissement supprimé')},{at:'client:'+r.client});
 }
@@ -1777,7 +1952,8 @@ function brief(m){
   const soon=[...fc.by.entries()].filter(([,f])=>f.days!==null&&f.days<=3&&f.days>=1).map(([id,f])=>(allAccounts().find(a=>a.id===id)||{name:id}).name+' ~'+Math.round(f.days)+' j');
   if(soon.length)L.push('Prochains prélèvements : '+soon.join(', '));
   if(cardsOk()){const u=usdTotal();if(u.set)L.push('Cartes : '+money(u.total,'USD')+' dispo'+inDa(u.total)+(u.neg?' · carte négative':'')+(fc.need7>u.total?' · manque ≈ '+money(fc.need7-u.total,'USD')+' sur 7 j':''))}
-  if(collOk('clientbill')&&collOk('receipts')){const t=billTotals();if(t.n&&t.left>0)L.push('À encaisser : '+money(t.left,'USD')+inDa(t.left)+' ('+t.n+' client(s))')}
+  if(collOk('clientbill')&&collOk('receipts')&&collOk('pagemap')){const t=billTotals();if(t.n&&t.any)L.push('À encaisser : '+moneyList(t.left)+inDaOf(t.left)+' ('+t.n+' client(s))');
+    if(!t.loading&&Object.keys(state.clientBills).length){const n=mapGroups(false).length;if(n)L.push(n+' page(s)/campagne(s) à confirmer pour la facturation (onglet Clients)')}}
   const n=unseen();if(n)L.push(n+' paiement(s)/mouvement(s) à pointer sur le relevé');
   for(const r of dueReminders())L.push('Rappel'+(r.date<today()?' (en retard, '+r.date+')':'')+' : '+r.text);
   return L;
@@ -1840,20 +2016,21 @@ function parseQuick(text,m){
   const tn=strip(strip(t,acc&&acc.n),cli&&cli.n);
   const feeM=tn.match(/\bfrais\s*(\d+(?:[.,]\d{1,2})?)/),fee=feeM?Number(feeM[1].replace(',','.')):0;
   const amount=([...(feeM?tn.slice(0,feeM.index)+tn.slice(feeM.index+feeM[0].length):tn).matchAll(/(\d+(?:[.,]\d{1,2})?)/g)].map(x=>Number(x[1].replace(',','.')))[0]);
-  const curDa=/\b(da|dzd|dinars?)\b/.test(t)||/\d\s*da\b/.test(t);
+  const curDa=/\b(da|dzd|dinars?)\b/.test(t)||/\d\s*da\b/.test(t),curEur=/€|\b(eur|euros?)\b/.test(t)||/\d\s*e\b/.test(t);
+  const rcur=curDa?'DZD':curEur?'EUR':'USD';
   if(!(amount>0))return {error:'Montant introuvable.'};
   const cid=cards[0]&&cards[0].id;
   if(QW.xfer.test(t)||(cards.length>=2&&!acc)){if(cards.length<2)return {error:'Transfert : indiquez les deux cartes (ex. « binance bybit 200 »).'};return {kind:'xfer',from:cards[0].id,to:cards[1].id,amount,fee}}
-  if(cli&&(QW.recv.test(t)||(!acc&&!cid)))return {kind:'recv',client:cli.c,amount,cur:curDa?'DZD':'USD'};
+  if(cli&&(QW.recv.test(t)||(!acc&&!cid)))return {kind:'recv',client:cli.c,amount,cur:rcur};
   if(acc&&!QW.inn.test(t))return {kind:'pay',acc:acc.a,card:cid||'',amount};
   if(cid&&QW.out.test(t))return {kind:'out',card:cid,amount};
   if(cid)return {kind:'in',card:cid,amount};
-  if(cli)return {kind:'recv',client:cli.c,amount,cur:curDa?'DZD':'USD'};
+  if(cli)return {kind:'recv',client:cli.c,amount,cur:rcur};
   return {error:'Je n\'ai reconnu ni compte, ni carte, ni client.'};
 }
 const quickLabel=q=>q.kind==='pay'?'Paiement '+money(q.amount,q.acc.cur)+' · '+q.acc.name+(q.card?' · '+cardName(q.card):' · carte à choisir')
   :q.kind==='xfer'?'Transfert '+money(q.amount,'USD')+' '+cardName(q.from)+' → '+cardName(q.to)+(q.fee?' (frais '+money(q.fee,'USD')+')':'')
-  :q.kind==='recv'?'Encaissement '+(q.cur==='USD'?money(q.amount,'USD'):da(q.amount))+' · '+q.client.name
+  :q.kind==='recv'?'Encaissement '+recLabel(q)+' · '+q.client.name
   :(q.kind==='in'?'Recharge ':'Dépense ')+money(q.amount,'USD')+' · '+cardName(q.card);
 function applyQuick(q){
   const r2=v=>String(Math.round(v*100)/100);
@@ -1862,7 +2039,7 @@ function applyQuick(q){
     state.open.add('pay'+q.acc.id);$('fAccount').value='';setTab('paiements');formMsg='Saisie rapide : '+quickLabel(q)+'. Vérifiez puis « Ajouter ».';formAt=q.acc.id;render();
     setTimeout(()=>{const i=$(q.card?'amt'+q.acc.id:'card'+q.acc.id);if(i){i.scrollIntoView({block:'center'});i.focus()}},60);
   }else if(q.kind==='recv'){
-    const k=q.client.key,dk='rc:'+k+':';clearDrafts(dk);Object.assign(state.drafts,{[dk+'a']:r2(q.amount),[dk+'c']:q.cur,[dk+'d']:today()});
+    const k=q.client.key,dk='rc:'+k+':';clearDrafts(dk);Object.assign(state.drafts,{[dk+'a']:r2(q.amount),[dk+'c']:q.cur,[dk+'d']:today()});state.mapAsked=true;/* pas de fenêtre par-dessus l'encaissement */
     state.open.add(k);$('fAccount').value='';$('fClient').value='';setTab('clients');
     formMsg=state.clientBills[k]?'Saisie rapide : '+quickLabel(q)+'. Vérifiez puis « Encaisser ».':'Réglez d\'abord la facturation de '+q.client.name+' (date de départ, marge), puis encaissez.';formAt='client:'+k;render();
     setTimeout(()=>{const d=document.querySelector('[data-client="'+CSS.escape(k)+'"]');if(d)d.scrollIntoView({block:'start'})},60);
@@ -1893,7 +2070,7 @@ function monthRows(month){
   const rows=[['type','date','compte / carte / client','montant','devise','carte','note','pointe']];
   for(const o of state.ops.filter(o=>inM(o.date)).sort((a,b)=>a.date.localeCompare(b.date)))rows.push([o.type,o.date,acc(o.account).name,o.amount,o.cur||acc(o.account).cur||'',o.card?cardName(o.card):'',o.note||'',o.seen?'oui':'']);
   for(const o of state.cardOps.filter(o=>inM(o.date)).sort((a,b)=>a.date.localeCompare(b.date)))rows.push([o.adj?'ajustement carte':o.xfer?'transfert carte':o.amount>0?'recharge carte':'depense carte',o.date,cardName(o.card),o.amount,'USD',cardName(o.card),o.note||'',o.seen?'oui':'']);
-  for(const r of state.receipts.filter(r=>inM(r.date)).sort((a,b)=>a.date.localeCompare(b.date)))rows.push(['encaissement client',r.date,r.name||r.client,r.amount,r.cur,'',r.note||'','']);
+  for(const r of state.receipts.filter(r=>inM(r.date)).sort((a,b)=>a.date.localeCompare(b.date)))rows.push(['encaissement client',r.date,r.name||r.client,r.amount,r.cur,'',(r.cur==='DZD'?'converti en '+(r.to==='EUR'?'EUR':'USD')+' a '+(r.rate||'?')+' DA'+(r.note?' · ':''):'')+(r.note||''),'']);
   return rows;
 }
 const toCsv=rows=>rows.map(r=>r.map(v=>{const s=typeof v==='number'?String(v).replace('.',','):String(v);return /[;"\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(';')).join('\r\n');
@@ -1913,16 +2090,19 @@ function exportBox(){
   add(set,el('summary','','Exporter un mois'),f,el('div','mut',(rows.length-1)+' ligne(s) : paiements, frais, mouvements de carte, encaissements. Séparateur « ; » (Excel en français).'));
   return set;
 }
-/* --- réglage du taux --- */
+/* --- réglage des taux (dollar et euro) --- */
 function rateBox(){
   const set=el('details','setup');set.open=!rate()||state.open.has('rate');set.addEventListener('toggle',()=>set.open?state.open.add('rate'):state.open.delete('rate'));
-  if(!collOk('settings')){add(set,el('summary','','Taux du dollar'),el('div','mut',collErr('settings')?'Réglages non lus.':'Lecture…'));return set}
-  const dk='rate:',f=el('form'),v=inp('number',rate()||'',{step:'0.01',min:'1',max:'100000',required:true,inputMode:'decimal',placeholder:'ex. 250'},dk+'v');
-  const vf=field('1 $ = … DA',v);add(f,vf,el('button','sec','Enregistrer'));
-  f.addEventListener('submit',e=>{e.preventDefault();document.activeElement&&document.activeElement.blur();const x=Number(v.value);
-    if(!Number.isFinite(x)||x<1||x>100000)return say('Taux invalide.',null);
-    write(async()=>{await state.db.collection('settings').doc('main').set({...(state.settings||{}),rate:Math.round(x*100)/100,at:Date.now()});audit('reglages','taux',rate()?{rate:rate()}:null,{rate:x});clearDrafts(dk);state.open.delete('rate')},{lock:dk})});
-  add(set,el('summary','',rate()?'Taux du dollar : 1 $ = '+rate().toLocaleString('fr-FR')+' DA':'Taux du dollar (pour voir les DA)'),f);
+  if(!collOk('settings')){add(set,el('summary','','Taux du dollar et de l\'euro'),el('div','mut',collErr('settings')?'Réglages non lus.':'Lecture…'));return set}
+  const dk='rate:',f=el('form'),v=inp('number',rate()||'',{step:'0.01',min:'1',max:'100000',required:true,inputMode:'decimal',placeholder:'ex. 250'},dk+'v'),
+    ve=inp('number',rateEur()||'',{step:'0.01',min:'1',max:'100000',inputMode:'decimal',placeholder:'ex. 270'},dk+'e');
+  add(f,field('1 $ = … DA',v),field('1 € = … DA',ve),el('button','sec','Enregistrer'));
+  f.addEventListener('submit',e=>{e.preventDefault();document.activeElement&&document.activeElement.blur();const x=Number(v.value),y=ve.value===''?null:Number(ve.value);
+    if(!Number.isFinite(x)||x<1||x>100000)return say('Taux du dollar invalide.',null);
+    if(y!==null&&(!Number.isFinite(y)||y<1||y>100000))return say('Taux de l\'euro invalide.',null);
+    const before={rate:rate(),rateEur:rateEur()},rec={...(state.settings||{}),rate:Math.round(x*100)/100,at:Date.now()};if(y===null)delete rec.rateEur;else rec.rateEur=Math.round(y*100)/100;
+    write(async()=>{await state.db.collection('settings').doc('main').set(rec);audit('reglages','taux',before,{rate:rec.rate,rateEur:rec.rateEur||null});clearDrafts(dk);state.open.delete('rate')},{lock:dk})});
+  add(set,el('summary','',rate()?'Taux : 1 $ = '+rate().toLocaleString('fr-FR')+' DA'+(rateEur()?' · 1 € = '+rateEur().toLocaleString('fr-FR')+' DA':''):'Taux du dollar et de l\'euro (pour voir les DA)'),f);
   return set;
 }
 
@@ -2077,14 +2257,17 @@ TOOLS.push({name:'lire_cartes',description:"Cartes USD (Bybit, Bybit mom, RedotP
     moves.sort((x,y)=>y[0].localeCompare(x[0])||y[1]-x[1]);
     return head+'\n'+tab('mouvements récents',['date','carte','type','montant_usd','detail'],moves.slice(0,lim(i.limite,12,40)).map(m=>[m[0],m[2],m[3],m[4],m[5]]));
   }});
-TOOLS.push({name:'lire_facturation',description:"Facturation clients : par client suivi, dépense pub depuis la date de départ, marge %, montant à facturer, encaissé, reste à encaisser (USD et DA au taux saisi), et encaissements récents.",
+TOOLS.push({name:'lire_facturation',description:"Facturation clients : par client suivi et par devise ($ ou €), dépense pub des pages et campagnes confirmées depuis la date de départ, marge %, montant à facturer, encaissé, reste à encaisser (et en DA au taux saisi).",
   inputSchema:{type:'object',properties:{client:{type:'string'}}},
   execute:i=>{
     if(!collOk('clientbill')||!collOk('receipts'))return 'Facturation non lue.';
     const ks=Object.keys(state.clientBills).filter(k=>!i.client||plain(state.clientBills[k].name||k).includes(plain(i.client))||k.includes(plain(i.client)));
     if(!ks.length)return 'Aucun client suivi'+(i.client?' pour « '+clean(i.client)+' »':'')+'.';
-    const rows=ks.map(k=>{const b=clientBill(k);return [b.cfg.name||k,b.since,b.marge,b.spend,b.billed,b.received,b.left,b.left!==null&&rate()?Math.round(b.left*rate()):'',b.loading?'calcul en cours':'']});
-    return tab('facturation (USD'+(rate()?', taux '+rate()+' DA/$':'')+')',['client','depuis','marge_pct','depense','a_facturer','encaisse','reste','reste_da','remarque'],rows);
+    const rows=[];
+    for(const k of ks){const b=clientBill(k);if(b.loading){rows.push([b.cfg.name||k,b.since,b.marge,'','','','','','','calcul en cours']);continue}
+      const cs=CURS.filter(c=>b.billed[c]!==undefined);if(!cs.length)rows.push([b.cfg.name||k,b.since,b.marge,'',0,0,0,0,'',b.pendingN?'depense a confirmer':'']);
+      for(const c of cs)rows.push([b.cfg.name||k,b.since,b.marge,c,b.spend[c]||0,b.billed[c],b.received[c]||0,b.left[c],rateOf(c)?Math.round(b.left[c]*rateOf(c)):'',b.pendingN?'pages a confirmer : '+moneyList(b.pending):''])}
+    return tab('facturation (taux '+(rate()?rate()+' DA/$':'$ non saisi')+(rateEur()?', '+rateEur()+' DA/€':'')+')',['client','depuis','marge_pct','devise','depense','a_facturer','encaisse','reste','reste_da','remarque'],rows);
   }});
 const TOOL_LABEL={lire_facturation:'la facturation clients',lire_cartes:'les cartes USD',lire_alertes:'les alertes',lire_sponsors:'les sponsors',lire_clients:'les clients',lire_historique_client:"l'historique du client",lire_paiements:'les paiements',lire_operations:'les opérations',lire_detail_sponsor:'le détail du sponsor',lire_pixels:'les pixels'};
 const RULES="Tu es l'assistant d'une agence de média buying en Algérie (Meta et TikTok Ads). Réponds en français (ou dans la langue de la question, darija comprise), court, lisible sur téléphone, en texte simple sans markdown. "
@@ -2164,7 +2347,7 @@ function restore(){
 }
 /* une erreur d'affichage ne vide plus l'application : on affiche une note et le reste continue */
 function render(){
-  try{renderInner()}
+  try{renderInner();if(state.mapOpen)fillMap()}
   catch(e){
     console.error(e);
     try{$('view').replaceChildren(note('Erreur d\'affichage : '+String(e&&e.message||e).slice(0,140)+'. Changez d\'onglet ou actualisez.'))}catch(x){}
@@ -2325,6 +2508,7 @@ function readOps(docs){
       db.collection('cardops').onSnapshot(s=>{const ok=[],gone=[];s.docs.forEach(d=>{const o={id:d.id,...d.data()};o.amount=Number(o.amount);if(!Number.isFinite(o.amount)||!DAY.test(o.date||'')||!o.card)return;(o.deleted?gone:ok).push(o)});state.cardOps=ok;state.cardOpsDeleted=gone;state.cardsReady.cardops=true;render()},cardFail('mouvements'));
       const listen=(name,fn)=>{state.coll[name]={ready:false,error:''};db.collection(name).onSnapshot(sn=>{try{fn(sn.docs)}catch(e){}state.coll[name].ready=true;render()},e=>{state.coll[name].error=String(e&&e.message||e).slice(0,120);render()})};
       listen('settings',docs=>{const d=docs.find(x=>x.id==='main');state.settings=d?d.data():null});
+      listen('pagemap',docs=>{state.pageMap={};for(const d of docs){const v=d.data();if(v&&typeof v.client==='string')state.pageMap[d.id]=v}});
       listen('clientbill',docs=>{state.clientBills={};for(const d of docs){const v=d.data();if(v&&v.key&&DAY.test(v.since||'')&&Number.isFinite(Number(v.marge)))state.clientBills[v.key]={...v,marge:Number(v.marge)}}});
       listen('receipts',docs=>{const ok=[],gone=[];for(const d of docs){const r={id:d.id,...d.data()};r.amount=Number(r.amount);if(!Number.isFinite(r.amount)||!DAY.test(r.date||'')||!r.client)continue;(r.deleted?gone:ok).push(r)}state.receipts=ok;state.receiptsDeleted=gone.sort((a,b)=>(b.deletedAt||0)-(a.deletedAt||0))});
       listen('reminders',docs=>{state.reminders=docs.map(d=>({id:d.id,...d.data()})).filter(r=>r.text&&DAY.test(r.date||''))});

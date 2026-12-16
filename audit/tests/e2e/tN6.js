@@ -10,17 +10,17 @@ const T={};
 T.O1=async()=>{ // taux du dollar + DA partout
   const p=await boot('o1',{spendSince:13.15,seed:{...base,cards:{bybit:{name:'Bybit',opening:1000,since:'2026-12-10',at:1}}}});
   await p.tab('paiements');const f=p.locator('#view details.setup',{hasText:'Taux du dollar'}).locator('form');
-  await f.locator('input').fill('250');await f.locator('button').click();await sleep(400);
+  await f.locator('input').first().fill('250');await f.locator('button').click();await sleep(400);
   ok('O1 taux enregistré',(await p.db('settings'))[0]?.rate===250,JSON.stringify(await p.db('settings')));
   const v=flat(await p.txt('#view'));ok('O1 dette en DA',/≈ 225.000 DA/.test(v),v.match(/À payer[^]{0,80}/)?.[0]);ok('O1 cartes en DA',/\(≈ 250.000 DA\)/.test(v));
   await p.tab('alertes');ok('O1 brief en DA',/250.000 DA/.test(flat(await p.txt('#view'))));
   ok('O1 erreurs',p.errs.length===0,p.errs.join(';'));await p.close2();
 };
 T.O2=async()=>{ // facturation client : réglage, dépense depuis date, marge, encaissement DA, reste
-  const p=await boot('o2',{seed:{settings:{main:{rate:250}}}});
+  const p=await boot('o2',{seed:{settings:{main:{rate:250}},pagemap:{p828:{kind:'page',pid:'828',client:'mn shop',label:'Mn Shop',at:1}}}});
   await p.tab('clients');const d=p.locator('#view details.box[data-client]',{hasText:'MN Shop msg'}).first();await d.locator(':scope > summary').click();await sleep(200);
   const f=d.locator('details.setup',{hasText:'Suivre la facturation'}).locator('form');
-  await f.locator('input[type=date]').fill('2026-12-01');await f.locator('input[type=number]').fill('20');await f.locator('button').click();await sleep(1500);
+  await f.locator('input[type=date]').fill('2026-12-01');await f.locator('input[type=number]').fill('20');await f.locator('button').click();await sleep(1500);await p.keyboard.press('Escape');await sleep(200);
   const cb=await p.db('clientbill');ok('O2 réglage enregistré',cb.length===1&&cb[0].marge===20&&cb[0].since==='2026-12-01',JSON.stringify(cb));
   const txt=flat(await d.innerText());console.log('   ',txt.match(/Facturation[^]{0,220}/)?.[0]);
   ok('O2 calcul affiché',/Dépense .* \+ marge 20 % = /.test(txt));
@@ -101,7 +101,7 @@ T.O7b=async()=>{ // pas de downloads : bouton caché ; erreur hôte : copie
 };
 T.O8=async()=>{ // outils Claude
   const p=await boot('o8',{seed:{settings:{main:{rate:250}},clientbill:{x:{key:'mn shop',name:'MN Shop msg',since:'2026-12-01',marge:10,at:1}}},toolCalls:[['lire_facturation']]});
-  await p.tab('clients');await sleep(1200);
+  await p.tab('clients');await sleep(1200);await p.keyboard.press('Escape');await sleep(200);
   await p.click('#chatBtn');await sleep(200);await p.fill('#view form.ask input','facturation ?');await p.click('#chatGo');await sleep(2500);
   const r=await p.evaluate(()=>({out:window.__toolOut,first:String(window.__sampleMsgs[0].content)}));console.log(r.out[0]);
   ok('O8 lire_facturation',/MN Shop msg\|2026-12-01\|10\|/.test(r.out[0]));ok('O8 brief dans le résumé',r.first.includes('#brief du jour')&&r.first.includes('taux 1 $ = 250 DA'));await p.close2();

@@ -51,6 +51,9 @@ const asRow=(s,preset)=>{
 const all=a=>[...(base[a]||[]),...(hist[a]||[])];
 const err=(m,extra)=>Object.assign(new Error(m),extra||{});
 const nowH=parts().hour;
+/* page Facebook de chaque pub (via la créa) */
+const PAGES=Object.assign({'MN Shop':['828','Mn Shop'],'AG Sho':['512','wirtze gym shop'],'Venom':['1056','Ve Nom 09'],'Royal':['995','Royal wear '],'Anes':['1376','Hichem bendjeddou sponsor'],'peerclient':['1376','Hichem bendjeddou sponsor'],'Chic Sac':['643','Chic sac']},CFG.pages||{});
+const pageOf=s=>{const k=Object.keys(PAGES).find(k=>s.campaign_name.startsWith(k));return k?PAGES[k]:['9'+s.id,s.campaign_name]};
 const metaTool=async(tool,args)=>{
   const a=args.ad_account_id;
   const bad=CFG.fail&&CFG.fail[a];
@@ -68,6 +71,15 @@ const metaTool=async(tool,args)=>{
     if(CFG.pixFail)throw err('pixel read failed');
     return {datasets:[{dataset_id:'9'+a.slice(0,5),name:'Pixel '+a.slice(0,4),is_active:true,last_fired_time:'2026-12-14T10:00:00+0100'}],page_info:{has_next_page:false}};
   }
+  if(tool==='ads_get_creatives'){
+    window.__crCalls=(window.__crCalls||0)+1;if(CFG.creativeFail)throw err('creative read failed');
+    return {ad_creatives:(args.creative_ids||[]).map(c=>{const s=Object.values(base).flat().concat(Object.values(hist).flat()).find(x=>'cr'+x.id===c);const pg=s&&pageOf(s);return pg?{id:c,page_id:pg[0]}:{id:c}})};
+  }
+  if(tool==='ads_get_ad_account_pages'){
+    if(CFG.pagesFail)throw err('pages read failed');
+    const seen=new Map();for(const s of all(a)){const pg=pageOf(s);if(pg)seen.set(pg[0],pg[1])}
+    return {pages:[...seen].map(([page_id,page_name])=>({page_id,page_name}))};
+  }
   if(tool==='ads_get_ad_entities'){
     const lv=args.level,dp=args.date_preset;
     if(lv==='ad_account'){
@@ -81,7 +93,10 @@ const metaTool=async(tool,args)=>{
       return {ad_entities:rows};
     }
     let rows;
-    if(lv==='ad'){
+    if(lv==='ad'&&args.time_range){
+      rows=all(a).map(s=>({id:s.id+'a1',campaign_id:s.campaign_id,campaign_name:s.campaign_name,creative_id:'cr'+s.id,amount_spent:{value:String(s.spend90&&!s.today?s.spend90:s.today+s.yest*10)}}))
+        .sort((x,y)=>parseFloat(y.amount_spent.value)-parseFloat(x.amount_spent.value));window.__adCalls=(window.__adCalls||0)+1;
+    }else if(lv==='ad'){
       const f=args.filtering&&args.filtering[0];
       if(f&&/DISAPPROVED/.test(JSON.stringify(f))){
         rows=(CFG.disapproved||[]).filter(x=>x.acct===a).map(x=>({id:'ad'+x.id,name:x.name,campaign_id:'c'+base[a][x.idx].id,campaign_name:base[a][x.idx].campaign_name,effective_status:x.status||'DISAPPROVED',amount_spent:{value:'2'}}));
@@ -149,7 +164,7 @@ const mcp={callTool:async(server,tool,args,opts)=>{
   return {payload:CFG.stringPayload?JSON.stringify(p):p,cache:{storedAt:Date.now()}};
 }};
 /* fake db */
-const store={billing:{},limits:{},resolved:{},ops:{},audit:{},cards:{},cardops:{},settings:{},clientbill:{},receipts:{},reminders:{}};
+const store={billing:{},limits:{},resolved:{},ops:{},audit:{},cards:{},cardops:{},settings:{},clientbill:{},receipts:{},reminders:{},pagemap:{}};
 if(CFG.seed){for(const [c,v] of Object.entries(CFG.seed))Object.assign(store[c],JSON.parse(JSON.stringify(v)))}
 const subs={};
 const emit=c=>(subs[c]||[]).forEach(cb=>cb({docs:Object.entries(store[c]).map(([id,d])=>({id,data:()=>d}))}));
