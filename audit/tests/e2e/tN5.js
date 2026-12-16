@@ -80,11 +80,11 @@ T.S6=async()=>{ // garde-fou solde négatif
 T.S7=async()=>{ // ajustement garde l'historique ; confirmation liée à la valeur
   const p=await boot('s7',{seed:{cards:{bybit:{name:'Bybit',opening:600,since:'2026-12-14',at:1}},cardops:{r1:{card:'bybit',date:'2026-12-14',amount:50,note:'r',createdAt:2}}}});
   await p.click('#usd');await sleep(300);await p.tile('Bybit');
-  await p.getByText('Corriger avec mon relevé').click();const inp=p.locator('#cardpanel details.setup form input');
+  await p.getByText('Corriger avec mon relevé').click();const inp=p.locator('#cardpanel details.setup:has-text("Corriger") form input');
   await inp.fill('900');await inp.press('Enter');await sleep(200);
   await inp.fill('700');await inp.press('Enter');await sleep(300);
   ok('S7 confirmation liée à la valeur (rien écrit)',(await p.db('cardops')).length===1);
-  await p.locator('#cardpanel details.setup form input').press('Enter');await sleep(500);
+  await p.locator('#cardpanel details.setup:has-text("Corriger") form input').press('Enter');await sleep(500);
   const co=await p.db('cardops');ok('S7 ajustement +50 noté, historique gardé',co.length===2&&co.some(o=>o.adj&&o.amount===50),JSON.stringify(co));
   ok('S7 solde 700',/700,00/.test(await p.usd()),await p.usd());await p.close2();
 };
@@ -93,7 +93,7 @@ T.S8=async()=>{ // transfert entre cartes, suppression et restauration en bloc
   await p.click('#usd');await sleep(300);await p.tile('Bybit');const f=p.locator('#cardpanel form').first();
   await f.locator('select').selectOption('x:bybit_mom');await f.locator('input[type=number]').nth(0).fill('100');await f.locator('input[type=number]').nth(1).fill('1');await f.locator('button.pri').click();await sleep(500);
   ok('S8 transfert : 499 + 100',/599,00/.test(await p.usd())&&(await p.db('cardops')).length===2,await p.usd());
-  const del=p.locator('#cardpanel .ops button').first();await del.click();await del.click();await sleep(500);
+  const del=p.locator('#cardpanel .ops button:not(.seen)').first();await del.click();await del.click();await sleep(500);
   ok('S8 suppression des deux jambes',(await p.db('cardops')).every(o=>o.deleted),await p.usd());
   await p.getByText(/^Supprimés/).click();await p.locator('#cardpanel').getByRole('button',{name:/Restaurer/}).first().click();await sleep(500);
   ok('S8 restauration des deux',(await p.db('cardops')).every(o=>!o.deleted)&&/599,00/.test(await p.usd()),await p.usd());await p.close2();

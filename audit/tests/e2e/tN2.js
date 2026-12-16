@@ -38,7 +38,7 @@ const flat=s=>s.replace(/\n/g,'|');
   console.log('D draft kept:',await p.locator('#opf'+A[0]).locator('input[type=number]').inputValue());
   await p.selectOption('#card'+A[0],'autre');await p.locator('#opf'+A[0]).locator('button.pri').click();await sleep(400);
   console.log('D due:',flat(await p.txt('#view')).match(/À payer[^]{0,50}/)?.[0]);
-  const del=box().locator('.ops button').first();await del.click();await del.click();await sleep(400);
+  const del=box().locator('.ops button:not(.seen)').first();await del.click();await del.click();await sleep(400);
   console.log('D ops:',JSON.stringify(await p.evaluate(()=>Object.values(window.__db.ops).map(o=>[o.amount,o.deleted]))),'| due',flat(await p.txt('#view')).match(/À payer[^]{0,50}/)?.[0]);
   await p.getByText(/^Supprimées/).click();await sleep(200);const rest=p.getByRole('button',{name:/Restaurer/}).first();console.log('D restore btn:',await rest.count());
   if(await rest.count()){await rest.click();await sleep(400)}

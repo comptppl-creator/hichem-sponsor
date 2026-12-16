@@ -90,7 +90,8 @@ const metaTool=async(tool,args)=>{
         rows=all(a).filter(s=>s.campaign_id===cid).flatMap(s=>[1,2].map(k=>({...asRow(s,dp),id:s.id+'a'+k,name:'Ad '+k,adset_id:s.id,adset_name:s.name})));
       }
     }else if(lv==='campaign'){
-      rows=all(a).filter(s=>(args.object_ids||[]).includes(s.campaign_id)).map(s=>asRow(s,dp)).slice(0,1);
+      if(args.time_range){const seen=new Set();rows=all(a).filter(s=>!seen.has(s.campaign_id)&&seen.add(s.campaign_id)).map(s=>({id:s.campaign_id,name:s.campaign_name,amount_spent:{value:String(s.today+s.yest*10)}})).sort((x,y)=>parseFloat(y.amount_spent.value)-parseFloat(x.amount_spent.value));window.__campCalls=(window.__campCalls||0)+1}
+      else rows=all(a).filter(s=>(args.object_ids||[]).includes(s.campaign_id)).map(s=>asRow(s,dp)).slice(0,1);
     }else{
       rows=all(a);
       if(args.object_ids)rows=rows.filter(s=>args.object_ids.includes(s.id));
@@ -148,7 +149,7 @@ const mcp={callTool:async(server,tool,args,opts)=>{
   return {payload:CFG.stringPayload?JSON.stringify(p):p,cache:{storedAt:Date.now()}};
 }};
 /* fake db */
-const store={billing:{},limits:{},resolved:{},ops:{},audit:{},cards:{},cardops:{}};
+const store={billing:{},limits:{},resolved:{},ops:{},audit:{},cards:{},cardops:{},settings:{},clientbill:{},receipts:{},reminders:{}};
 if(CFG.seed){for(const [c,v] of Object.entries(CFG.seed))Object.assign(store[c],JSON.parse(JSON.stringify(v)))}
 const subs={};
 const emit=c=>(subs[c]||[]).forEach(cb=>cb({docs:Object.entries(store[c]).map(([id,d])=>({id,data:()=>d}))}));
@@ -156,5 +157,6 @@ window.__db=store;window.__emit=emit;
 const db={collection:c=>({onSnapshot:(cb,errcb)=>{(subs[c]=subs[c]||[]).push(cb);if(CFG.dbFail||(CFG.failColl&&CFG.failColl.includes(c))){setTimeout(()=>errcb&&errcb(new Error('permission denied')),20);return}setTimeout(()=>emit(c),(CFG.collDelay&&CFG.collDelay[c])||10);return()=>{}},doc:id=>({set:async d=>{window.__writes=(window.__writes||[]);window.__writes.push(c);if(CFG.writeFail||(CFG.writeFailColl&&CFG.writeFailColl.includes(c)))throw new Error('write refused '+c);await sleep(CFG.writeDelay||5);store[c][id]=d;emit(c)},delete:async()=>{await sleep(5);delete store[c][id];emit(c)}})})};
 const sample=async(msgs,o)=>{window.__sampleCalls=(window.__sampleCalls||0)+1;window.__sampleMsgs=msgs;window.__sampleTools=o&&o.tools?o.tools.map(t=>t.name):null;
   if(o&&o.tools&&CFG.toolCalls){window.__toolOut=[];for(const [n,a] of CFG.toolCalls){const t=o.tools.find(x=>x.name===n);window.__toolOut.push(t?String(await t.execute(a||{})):'MISSING '+n)}}await sleep(CFG.sampleDelay||50);if(o&&o.onText)o.onText({text:'partiel...'});if(CFG.sampleErr)throw Object.assign(new Error('x'),{code:CFG.sampleErr});return {text:'Réponse simulée.'}};
-if(!CFG.noClaude)window.claude={use:async k=>{if(CFG.useReject===k)throw new Error('use('+k+') rejected');return k==='mcp'?mcp:k==='db'?(CFG.noDb?null:db):k==='sample'?(CFG.noSample?null:sample):null}};
+const dls=Object.freeze({save:async r=>{window.__saved=window.__saved||[];if(CFG.saveErr)throw {code:CFG.saveErr,message:'x'};window.__saved.push({filename:r.filename,data:String(r.data)});return {status:'saved'}}});
+if(!CFG.noClaude)window.claude={use:async k=>{if(CFG.useReject===k)throw new Error('use('+k+') rejected');return k==='mcp'?mcp:k==='db'?(CFG.noDb?null:db):k==='sample'?(CFG.noSample?null:sample):k==='downloads'?(CFG.noDownloads?null:dls):null}};
 })();
