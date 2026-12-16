@@ -13,17 +13,17 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await p.shot('98-paiements-closed');
   console.log(' pay top:',(await p.txt('#view')).slice(0,500).replace(/\n/g,' | '));
   // open ecom 1 details
-  await p.click('details.box >> nth=0 >> summary');await sleep(200);
+  await p.evaluate(id=>{const f=document.getElementById('opf'+id);if(f)f.closest('details').open=true},A1);await sleep(100);await sleep(200);
   await p.shot('98-paiements-open');
   // add frais 13.15
-  const f=p.locator('details.box').first().locator('form').nth(1);
-  await f.locator('select').selectOption('frais');
+  const f=p.locator('#opf'+A1);
+  await f.locator('select').first().selectOption('frais');
   await f.locator('input[type=number]').fill('13.15');
   await f.locator('input[type=text]').fill('taxe test');
   await f.locator('button.pri').click();await sleep(400);
   console.log(' after frais13.15: due=',(await p.txt('#view')).match(/\d[\d  ]*,\d\d \$/g)?.slice(0,3));
   console.log(' chips',await p.$$eval('.chip',c=>c.map(x=>x.textContent)));
-  console.log(' meter text:',(await p.txt('details.box')).match(/Seuil[^\n]*/g));
+  console.log(' meter text:',(await p.txt('details.box >> nth=4')).match(/Seuil[^\n]*/g));
   console.log(' ops in db:',JSON.stringify(await p.evaluate(()=>window.__db.ops)));
   await p.shot('100-paiements');
   await p.tab('alertes');
@@ -31,9 +31,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await p.shot('100-alertes');
   // add negative payment
   await p.tab('paiements');
-  const f2=p.locator('details.box').first().locator('form').nth(1);
-  if(!(await p.locator('details.box').first().evaluate(d=>d.open)))await p.click('details.box >> nth=0 >> summary');
-  await f2.locator('select').selectOption('paiement');
+  const f2=p.locator('#opf'+A1);
+  
+  await f2.locator('select').first().selectOption('paiement');
   await f2.locator('input[type=number]').fill('-50');
   await f2.locator('button.pri').click();await sleep(300);
   console.log(' negative payment accepted? ops:',JSON.stringify(await p.evaluate(()=>Object.values(window.__db.ops))));

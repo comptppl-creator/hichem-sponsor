@@ -23,17 +23,17 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const seed={billing:{[A1]:{opening:100,since:'2026-12-01'}}};
   p=await open('s21-formloss',{seed});
   await p.go();await p.waitDone();await p.tab('paiements');
-  await p.click('details.box >> nth=0 >> summary');
-  const amt=p.locator('details.box').first().locator('form').nth(1).locator('input[type=number]');
+  await p.evaluate(id=>{const f=document.getElementById('opf'+id);if(f)f.closest('details').open=true},A1);await sleep(100);
+  const amt=p.locator('#opf'+A1).locator('input[type=number]');
   await amt.fill('25');
-  const note=p.locator('details.box').first().locator('form').nth(1).locator('input[type=text]');
+  const note=p.locator('#opf'+A1).locator('input[type=text]');
   await note.fill('acompte client');
   await p.evaluate(()=>window.__emit('ops'));  // snapshot from another device while typing
   await sleep(100);
   console.log('D2 amount before blur:',await amt.inputValue(),'| note:',await note.inputValue());
   await p.click('h1');await sleep(500);   // user taps elsewhere
-  const amt2=p.locator('details.box').first().locator('form').nth(1).locator('input[type=number]');
-  const note2=p.locator('details.box').first().locator('form').nth(1).locator('input[type=text]');
+  const amt2=p.locator('#opf'+A1).locator('input[type=number]');
+  const note2=p.locator('#opf'+A1).locator('input[type=text]');
   console.log(' after tap outside: amount=',JSON.stringify(await amt2.inputValue()),'note=',JSON.stringify(await note2.inputValue()));
   await p.shot('formloss');
   await p.close2();
@@ -41,13 +41,13 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   // D2b same without emit but with refresh loadAll running (more realistic: user typing while 'Actualiser' completes)
   p=await open('s21b-formloss2',{seed,latency:200});
   await p.go();await p.tab('paiements');
-  await p.click('details.box >> nth=0 >> summary');
-  const a3=p.locator('details.box').first().locator('form').nth(1).locator('input[type=number]');
+  await p.evaluate(id=>{const f=document.getElementById('opf'+id);if(f)f.closest('details').open=true},A1);await sleep(100);
+  const a3=p.locator('#opf'+A1).locator('input[type=number]');
   await a3.fill('40');
   await p.waitDone(60000);
   console.log('D2b amount after load finished (still focused):',await a3.inputValue());
   await p.click('h1');await sleep(500);
-  console.log(' after tap outside:',JSON.stringify(await p.locator('details.box').first().locator('form').nth(1).locator('input[type=number]').inputValue()));
+  console.log(' after tap outside:',JSON.stringify(await p.locator('#opf'+A1).locator('input[type=number]').inputValue()));
   await p.close2();
 
   // D3 detail details open + scroll
