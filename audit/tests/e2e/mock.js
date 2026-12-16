@@ -94,6 +94,8 @@ const metaTool=async(tool,args)=>{
     }else{
       rows=all(a);
       if(args.object_ids)rows=rows.filter(s=>args.object_ids.includes(s.id));
+      const fs=JSON.stringify(args.filtering||[]);window.__fresh=(window.__fresh||0)+(/start_time/.test(fs)?1:0);
+      if(/start_time/.test(fs)){if(CFG.freshReject)throw err('Invalid filter field adset.start_time');const st=(args.filtering||[]).find(f=>f.field==='adset.start_time');rows=rows.filter(s=>NOW-s.startAgo>=+st.value[0]*1000&&(!s.endIn||s.endIn>0))}
       else if(args.filtering&&args.filtering[0]&&args.filtering[0].field==='campaign.id')rows=rows.filter(s=>s.campaign_id===args.filtering[0].value[0]);
       rows=rows.map(s=>asRow(s,dp));
       if(args.sort==='amount_spent_descending')rows.sort((x,y)=>parseFloat(y.amount_spent.value)-parseFloat(x.amount_spent.value));
@@ -135,6 +137,7 @@ const ttTool=async(tool,args)=>{
     if(args.data_level==='AUCTION_AD')return ok({list:gs.map(g=>({dimensions:{ad_id:'ad'+g.adgroup_id},metrics:{spend:'5',impressions:'500',reach:'400',frequency:'1.1',result:'2',cost_per_result:'2.5',ad_name:'TT ad',adgroup_id:g.adgroup_id}})),page_info:{total_page:1}});
     return ok({list:gs.filter(f).map(g=>({dimensions:{adgroup_id:g.adgroup_id},metrics:{spend:String(sd===t&&ed===t?g.spend:sd===y&&ed===y?g.ySpend:g.spend+g.ySpend*6+50)}})),page_info:{total_page:1}});
   }
+  if(tool==='smart_plus_campaign_get')return ok({list:(ttGroups[id]||[]).map(g=>({campaign_id:g.campaign_id,budget:g.cbudget||0,budget_mode:'BUDGET_MODE_DAY'})),page_info:{total_page:1}});
   if(tool==='pixel_list_get')return ok({pixels:[{pixel_id:'555'+id,pixel_code:'CODE'+id,pixel_name:'TT Pixel '+id,activity_status:'ACTIVE'}],page_info:{total_page:1}});
   throw err('unknown tt tool '+tool);
 };
@@ -145,12 +148,13 @@ const mcp={callTool:async(server,tool,args,opts)=>{
   return {payload:CFG.stringPayload?JSON.stringify(p):p,cache:{storedAt:Date.now()}};
 }};
 /* fake db */
-const store={billing:{},limits:{},resolved:{},ops:{}};
+const store={billing:{},limits:{},resolved:{},ops:{},audit:{}};
 if(CFG.seed){for(const [c,v] of Object.entries(CFG.seed))Object.assign(store[c],JSON.parse(JSON.stringify(v)))}
 const subs={};
 const emit=c=>(subs[c]||[]).forEach(cb=>cb({docs:Object.entries(store[c]).map(([id,d])=>({id,data:()=>d}))}));
 window.__db=store;window.__emit=emit;
 const db={collection:c=>({onSnapshot:(cb,errcb)=>{(subs[c]=subs[c]||[]).push(cb);if(CFG.dbFail){setTimeout(()=>errcb&&errcb(new Error('permission denied')),20);return}setTimeout(()=>emit(c),10);return()=>{}},doc:id=>({set:async d=>{if(CFG.writeFail)throw new Error('write refused');await sleep(CFG.writeDelay||5);store[c][id]=d;emit(c)},delete:async()=>{await sleep(5);delete store[c][id];emit(c)}})})};
-const sample=async(msgs,o)=>{window.__sampleCalls=(window.__sampleCalls||0)+1;await sleep(CFG.sampleDelay||50);if(o&&o.onText)o.onText({text:'partiel...'});if(CFG.sampleErr)throw Object.assign(new Error('x'),{code:CFG.sampleErr});return {text:'Réponse simulée.'}};
+const sample=async(msgs,o)=>{window.__sampleCalls=(window.__sampleCalls||0)+1;window.__sampleMsgs=msgs;window.__sampleTools=o&&o.tools?o.tools.map(t=>t.name):null;
+  if(o&&o.tools&&CFG.toolCalls){window.__toolOut=[];for(const [n,a] of CFG.toolCalls){const t=o.tools.find(x=>x.name===n);window.__toolOut.push(t?String(await t.execute(a||{})):'MISSING '+n)}}await sleep(CFG.sampleDelay||50);if(o&&o.onText)o.onText({text:'partiel...'});if(CFG.sampleErr)throw Object.assign(new Error('x'),{code:CFG.sampleErr});return {text:'Réponse simulée.'}};
 if(!CFG.noClaude)window.claude={use:async k=>{if(CFG.useReject===k)throw new Error('use('+k+') rejected');return k==='mcp'?mcp:k==='db'?(CFG.noDb?null:db):k==='sample'?(CFG.noSample?null:sample):null}};
 })();
