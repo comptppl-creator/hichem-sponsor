@@ -813,7 +813,7 @@ function model(){
     if(!t.near)continue;
     alerts.push({level:t.over?'r':'o',kind:'seuil',title:t.over?'Seuil de paiement atteint':'Proche du seuil de paiement',
       detail:money(due,a.cur)+' dû sur '+money(th,a.cur)+' ('+t.pct+' %)'+(!t.over?', reste '+money(t.left,a.cur):'')+(b.manualOnly?'. Dépense du compte non comptée':''),
-      client:null,account:a.id,accountName:a.name,sp:null});
+      client:null,account:a.id,accountName:a.name,sp:null,due,cur:a.cur});
   }
   const order={seuil:-1,refus:0,err:1,stop:2,budget:3};
   alerts.sort((x,y)=>order[x.kind]-order[y.kind]);
@@ -923,8 +923,10 @@ function viewAlerts(box,m){
         fix.addEventListener('click',()=>{fix.disabled=true;write(()=>state.db.collection('resolved').doc(a.key).set({ids:a.ids,at:Date.now(),day:parts(TZ).day,sig:a.sig||''}))});
       }
       if(a.kind==='seuil'){
-        fix=el('button','fix','Voir le paiement');fix.type='button';
-        fix.addEventListener('click',()=>{state.open.add('pay'+a.account);$('fAccount').value='';setTab('paiements')});
+        fix=el('div','row');fix.style.cssText='justify-content:flex-start;gap:8px;flex-wrap:wrap';
+        if(a.due>0&&state.db&&!state.dbFatal){const pb=el('button','fix','Meta a prélevé : enregistrer');pb.type='button';pb.addEventListener('click',()=>charged(a.account,a.due));fix.append(pb)}
+        const vb=el('button','fix','Voir le paiement');vb.type='button';
+        vb.addEventListener('click',()=>{state.open.add('pay'+a.account);$('fAccount').value='';setTab('paiements')});fix.append(vb);
       }
       add(group,add(el('div','alert'),add(el('span','dot '+a.level),icon(ic)),
         add(el('div'),el('div','t',a.client?a.client.name:a.accountName),el('div','',a.title),a.detail?el('div','mut',a.detail):null,a.client?el('div','mut','Compte '+a.accountName):null,fix)));
@@ -1101,6 +1103,13 @@ function inp(type,value,extra,dk){
   return i;
 }
 function selectDraft(s,dk){if(state.drafts[dk]!==undefined)s.value=state.drafts[dk];s.addEventListener('change',()=>{state.drafts[dk]=s.value});return s}
+/* « Meta a prélevé » : pré-remplit un paiement du montant dû, à corriger avec le montant exact du relevé bancaire */
+function charged(id,due){
+  const dk='op'+id;
+  Object.assign(state.drafts,{[dk+'t']:'paiement',[dk+'a']:String(Math.round(due*100)/100),[dk+'d']:today(),[dk+'n']:'Prélevé par Meta'});
+  state.open.add('pay'+id);$('fAccount').value='';setTab('paiements');
+  setTimeout(()=>{const i=$('amt'+id);if(i){i.scrollIntoView({block:'center'});i.focus();i.select&&i.select()}},60);
+}
 const clearDrafts=p=>{for(const k of Object.keys(state.drafts))if(k.startsWith(p))delete state.drafts[k]};
 let formMsg='';
 async function write(fn){
@@ -1214,12 +1223,17 @@ function viewPayments(box){
       d.append(f,el('div','mut',t?'Rappel à 80 % du seuil. Modifié le '+t.at+'.':'Vous serez prévenu à 80 % du seuil.'));
     }
     if(b){
-      const dk='op'+a.id,f=el('form'),date=inp('date',today(),{required:true,max:today(),min:b.since},dk+'d'),type=el('select'),amt=inp('number','',{step:'0.01',required:true,placeholder:'0,00',inputMode:'decimal'},dk+'a'),nt=inp('text','',{placeholder:'Note (facultatif)',maxLength:80},dk+'n');
+      const dk='op'+a.id,f=el('form'),date=inp('date',today(),{required:true,max:today(),min:b.since},dk+'d'),type=el('select'),amt=inp('number','',{step:'0.01',required:true,placeholder:'0,00',inputMode:'decimal',id:'amt'+a.id},dk+'a'),nt=inp('text','',{placeholder:'Note (facultatif)',maxLength:80},dk+'n');
       add(type,new Option('Paiement','paiement'),new Option('Frais / taxe (négatif = avoir)','frais'));selectDraft(type,dk+'t');
       const go=el('button','pri','Ajouter');
       const nf=field('Note',nt);nf.className='wide';
       const tf=field('Type',type);tf.className='wide';
       add(f,tf,field('Montant ('+a.cur+')',amt),field('Date',date),nf,go);
+      if(b.due>0&&!state.dbFatal){
+        const pb=el('button','sec','Meta a prélevé ma carte');pb.type='button';pb.style.marginTop='12px';
+        pb.addEventListener('click',()=>charged(a.id,b.due));
+        d.append(pb,el('div','mut','Pré-remplit un paiement de '+money(b.due,a.cur)+' daté d\'aujourd\'hui. Corrigez avec le montant exact de votre relevé, puis « Ajouter ».'));
+      }
       f.addEventListener('submit',e=>{e.preventDefault();document.activeElement&&document.activeElement.blur();
         const v=Number(amt.value),dv=date.value;
         if(amt.value===''||!Number.isFinite(v)||v===0){formMsg='Saisissez un montant.';return render()}
