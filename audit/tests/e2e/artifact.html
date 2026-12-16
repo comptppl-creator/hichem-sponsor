@@ -19,6 +19,8 @@ header{display:flex;align-items:flex-start;justify-content:space-between;gap:12p
 h1{font-size:34px;line-height:1.15;letter-spacing:-.02em;margin:0;font-weight:700}
 h2{font-size:20px;letter-spacing:-.01em;margin:24px 4px 8px;font-weight:700}
 #maj{font-size:13px;color:var(--mut);margin-top:2px}
+#usd{display:block;margin-top:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--line,#ddd);background:none;color:inherit;font:inherit;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;text-align:left}
+#usd .mut{font-weight:400}
 .ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--surface);border:0;border-radius:12px;min-height:44px;min-width:0;padding:8px 12px;margin:0}
 button{cursor:pointer}
@@ -172,7 +174,7 @@ nav button[aria-selected=true]{color:var(--acc)}
 <body>
 <main>
 <header>
-  <div><h1 id="titre">Alertes</h1><div id="maj" aria-live="polite">Chargement…</div></div>
+  <div><h1 id="titre">Alertes</h1><div id="maj" aria-live="polite">Chargement…</div><button id="usd" type="button" hidden></button></div>
   <div class="hbtns"><button id="chatBtn" aria-label="Demander à Claude" title="Demander à Claude" aria-pressed="false" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5zM8.5 11h7M8.5 14h4"/></svg></button><button id="refresh" aria-label="Actualiser" title="Actualiser"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg></button></div>
 </header>
 <div id="notes"></div>
@@ -218,7 +220,7 @@ const money=(v,cur='USD')=>{if(!Number.isFinite(v))return '—';let r=Math.round
 const cents=v=>Math.round((Number(v)||0)*100);
 const num=m=>{const v=m&&typeof m==='object'?m.value:m;const n=parseFloat(v);return isNaN(n)?0:n};
 
-const state={tab:'alertes',mcp:undefined,db:undefined,data:new Map(),fresh:new Set(),resolved:{},limits:{},loading:false,done:0,accounts:[],accountsError:'',billing:{},ops:[],dbReady:false,dbError:'',tt:[],ttError:'',spendSince:new Map(),stamp:null,open:new Set(),pix:{key:null,loading:false,list:[],errors:[],q:'',plat:''},sample:null,chat:[],draft:'',busy:null,chatErr:'',detail:null,ana:new Map(),drafts:{},opsDeleted:[],audit:[],dbFatal:false,accountsRead:false,forceSpend:0,armed:null};
+const state={tab:'alertes',mcp:undefined,db:undefined,data:new Map(),fresh:new Set(),resolved:{},limits:{},loading:false,done:0,accounts:[],accountsError:'',billing:{},ops:[],dbReady:false,dbError:'',tt:[],ttError:'',spendSince:new Map(),stamp:null,open:new Set(),pix:{key:null,loading:false,list:[],errors:[],q:'',plat:''},sample:null,chat:[],draft:'',busy:null,chatErr:'',detail:null,ana:new Map(),drafts:{},opsDeleted:[],audit:[],dbFatal:false,accountsRead:false,forceSpend:0,armed:null,cards:{},cardOps:[],cardOpsDeleted:[]};
 
 /* ---------- temps ---------- */
 function parts(tz,date=new Date()){
@@ -1106,9 +1108,27 @@ function selectDraft(s,dk){if(state.drafts[dk]!==undefined)s.value=state.drafts[
 /* « Meta a prélevé » : pré-remplit un paiement du montant dû, à corriger avec le montant exact du relevé bancaire */
 function charged(id,due){
   const dk='op'+id;
-  Object.assign(state.drafts,{[dk+'t']:'paiement',[dk+'a']:String(Math.round(due*100)/100),[dk+'d']:today(),[dk+'n']:'Prélevé par Meta'});
+  Object.assign(state.drafts,{[dk+'t']:'paiement',[dk+'a']:String(Math.round(due*100)/100),[dk+'d']:today(),[dk+'n']:'Prélevé par Meta',[dk+'c']:''});
   state.open.add('pay'+id);$('fAccount').value='';setTab('paiements');
-  setTimeout(()=>{const i=$('amt'+id);if(i){i.scrollIntoView({block:'center'});i.focus();i.select&&i.select()}},60);
+  setTimeout(()=>{const i=$('card'+id);if(i){i.scrollIntoView({block:'center'});i.focus()}},60);
+  formMsg='Quelle carte a payé ? Choisissez-la, vérifiez le montant avec votre relevé, puis « Ajouter ».';render();
+}
+/* Cartes USD : solde saisi + recharges/dépenses − paiements Meta/TikTok faits avec la carte (comptes en USD) */
+const CARDS=[['bybit','Bybit'],['bybit_mom','Bybit mom'],['redotpay','RedotPay'],['binance','Binance']];
+const cardName=id=>(CARDS.find(c=>c[0]===id)||[0,id==='autre'?'Autre moyen':id])[1];
+const after=(c,o)=>o.date>c.since||(o.date===c.since&&(o.createdAt||0)>=(c.at||0));
+function cardBalance(id){
+  const c=state.cards[id];if(!c)return null;
+  const curOfAcc=acc=>{const a=allAccounts().find(x=>x.id===acc);return a?a.cur:'USD'};
+  const moves=state.cardOps.filter(o=>o.card===id&&after(c,o));
+  const pays=state.ops.filter(o=>o.card===id&&o.type==='paiement'&&after(c,o));
+  const usd=pays.filter(o=>curOfAcc(o.account)==='USD'),other=pays.filter(o=>curOfAcc(o.account)!=='USD');
+  const cents=Math.round(c.opening*100)+moves.reduce((t,o)=>t+Math.round(o.amount*100),0)-usd.reduce((t,o)=>t+Math.round(o.amount*100),0);
+  return {bal:cents/100,moves,pays:usd,other};
+}
+function usdTotal(){
+  let t=0,set=0;for(const [id] of CARDS){const b=cardBalance(id);if(b){t+=Math.round(b.bal*100);set++}}
+  return {total:t/100,set,n:CARDS.length};
 }
 const clearDrafts=p=>{for(const k of Object.keys(state.drafts))if(k.startsWith(p))delete state.drafts[k]};
 let formMsg='';
@@ -1155,6 +1175,59 @@ function composition(a,b,max){
 }
 const ACTIONS={seuil:'Seuil',depart:'Solde de départ',ajout:'Ajout',suppression:'Suppression',restauration:'Restauration'};
 const auditTxt=x=>x&&typeof x==='object'?Object.entries(x).filter(([k])=>!['account','createdAt','deletedAt','deleted'].includes(k)).map(([k,v])=>k+' '+(typeof v==='number'?v.toLocaleString('fr-FR'):v)).join(', '):'—';
+function viewCards(box){
+  const u=usdTotal();
+  const h=el('h2','','Cartes USD');h.id='cartes';box.append(h);
+  box.append(el('div','mut',u.set?'Disponible : '+money(u.total,'USD')+(u.set<u.n?' ('+u.set+'/'+u.n+' cartes avec solde)':''):'Saisissez le solde actuel de chaque carte.'));
+  for(const [id,name] of CARDS){
+    const c=state.cards[id],b=cardBalance(id),k='card_'+id;
+    const d=el('details','box');d.open=state.open.has(k);d.addEventListener('toggle',()=>d.open?state.open.add(k):state.open.delete(k));
+    const sm=el('summary');
+    add(sm,add(el('div','row'),el('span','card-h',name),b?el('span','due num',money(b.bal,'USD')):chip('o','warn','solde à saisir')),
+      el('div','mut',b?'Depuis le '+c.since+(b.pays.length?' · '+b.pays.length+' paiement(s) pub déduit(s)':''):'Saisissez le solde actuel pour suivre cette carte.'));
+    if(b&&b.bal<0)sm.append(add(el('div','chips'),chip('r','err','Solde négatif : vérifiez')));
+    d.append(sm);
+    /* solde actuel */
+    {
+      const dk='cb'+id,f=el('form'),v=inp('number',c?b.bal.toFixed(2):'',{step:'0.01',required:true,inputMode:'decimal',placeholder:'0,00'},dk+'v');
+      const vf=field('Solde actuel (USD)',v);vf.className='wide';
+      add(f,vf,el('button','sec',c?'Corriger le solde':'Enregistrer le solde'));
+      f.addEventListener('submit',e=>{e.preventDefault();document.activeElement&&document.activeElement.blur();const x=Number(v.value);
+        if(v.value===''||!Number.isFinite(x)||Math.abs(x)>=1e7){formMsg='Saisissez le solde de la carte.';return render()}
+        if(c&&!armed('cb'+id)&&Math.abs(x-b.bal)>=0.005){arm('cb'+id);formMsg='Le solde calculé est '+money(b.bal,'USD')+'. Appuyez encore pour le remplacer par '+money(x,'USD')+'.';return render()}
+        state.armed=null;state.open.add(k);const rec={name,opening:Math.round(x*100)/100,since:today(),at:Date.now()};
+        write(async()=>{await state.db.collection('cards').doc(id).set(rec);await audit('carte:'+id,'solde carte',c?{solde:b.bal}:null,{solde:rec.opening});clearDrafts(dk)})});
+      d.append(f,el('div','mut','Le solde est ensuite mis à jour tout seul : − chaque paiement Meta/TikTok fait avec cette carte, + les recharges.'));
+    }
+    if(c){
+      const dk='cm'+id,f=el('form'),kind=el('select'),amt=inp('number','',{step:'0.01',required:true,inputMode:'decimal',placeholder:'0,00'},dk+'a'),nt=inp('text','',{placeholder:'Note (facultatif)',maxLength:80},dk+'n');
+      add(kind,new Option('Recharge (+)','in'),new Option('Autre dépense (−)','out'));selectDraft(kind,dk+'k');
+      const kf=field('Mouvement',kind);kf.className='wide';const nf=field('Note',nt);nf.className='wide';
+      add(f,kf,field('Montant (USD)',amt),nf,el('button','pri','Ajouter'));
+      f.addEventListener('submit',e=>{e.preventDefault();document.activeElement&&document.activeElement.blur();const x=Number(amt.value);
+        if(amt.value===''||!Number.isFinite(x)||x<=0||x>=1e7){formMsg='Saisissez un montant positif.';return render()}
+        state.open.add(k);const rec={card:id,date:today(),amount:(kind.value==='in'?1:-1)*Math.round(x*100)/100,note:nt.value.trim().slice(0,80),createdAt:Date.now()};
+        write(async()=>{await state.db.collection('cardops').doc(uid()).set(rec);await audit('carte:'+id,'mouvement carte',null,rec);clearDrafts(dk)})});
+      d.append(f);
+      const accName=acc=>(allAccounts().find(x=>x.id===acc)||{name:acc}).name;
+      const hist=[...b.moves.map(o=>({o,t:o.amount>0?'Recharge':'Dépense',v:o.amount,mv:true})),...b.pays.map(o=>({o,t:'Paiement '+accName(o.account),v:-o.amount}))]
+        .sort((x,y)=>y.o.date.localeCompare(x.o.date)||(y.o.createdAt||0)-(x.o.createdAt||0)).slice(0,15);
+      if(hist.length){
+        const tl=el('div','ops');
+        for(const {o,t,v,mv} of hist){
+          let del=null;
+          if(mv){const dkey='dc'+o.id;del=el('button','',armed(dkey)?'Confirmer ?':'Supprimer');del.type='button';
+            del.addEventListener('click',()=>{if(!armed(dkey)){arm(dkey);return render()}state.armed=null;
+              write(async()=>{const{id:_,...rest}=o;await state.db.collection('cardops').doc(o.id).set({...rest,deleted:true,deletedAt:Date.now()});await audit('carte:'+id,'suppression carte',rest,null)})})}
+          tl.append(add(el('div'),add(el('div'),add(el('div','row'),el('span','',t),el('strong','num',(v>0?'+':'')+money(v,'USD'))),el('div','mut',o.date+(o.note?' · '+o.note:''))),del));
+        }
+        d.append(tl);
+      }
+      if(b.other.length)d.append(el('div','mut',b.other.length+' paiement(s) sur un compte hors USD non déduit(s) : ajoutez le montant en USD en « Autre dépense ».'));
+    }
+    box.append(d);
+  }
+}
 function viewPayments(box){
   if(state.db===undefined)return box.append(empty('Ouverture du registre…'));
   if(!state.db)return box.append(empty(state.dbError||'Le registre des paiements n\'est pas disponible dans cette vue. Ouvrez l\'application sur claude.ai en étant connecté.'));
@@ -1181,6 +1254,7 @@ function viewPayments(box){
     el('div','mut','Solde de départ + dépense publicitaire + frais − paiements. Les taxes non comprises dans la dépense se saisissent en frais.'));
   box.append(top);
   if(formMsg){const n=note(formMsg);n.setAttribute('role','alert');box.append(n)}
+  if(!fa())viewCards(box);
   const limits=new Map(thresholds().map(t=>[t.a.id,t]));
   const heat=a=>{const t=limits.get(a.id);return t&&t.near?t.ratio:0};
   rows.sort((x,y)=>heat(y.a)-heat(x.a)||(y.b?1:0)-(x.b?1:0)||((y.b&&y.b.due)||0)-((x.b&&x.b.due)||0));
@@ -1225,10 +1299,13 @@ function viewPayments(box){
     if(b){
       const dk='op'+a.id,f=el('form'),date=inp('date',today(),{required:true,max:today(),min:b.since},dk+'d'),type=el('select'),amt=inp('number','',{step:'0.01',required:true,placeholder:'0,00',inputMode:'decimal',id:'amt'+a.id},dk+'a'),nt=inp('text','',{placeholder:'Note (facultatif)',maxLength:80},dk+'n');
       add(type,new Option('Paiement','paiement'),new Option('Frais / taxe (négatif = avoir)','frais'));selectDraft(type,dk+'t');
+      const card=el('select');card.id='card'+a.id;add(card,new Option('Payé avec quelle carte ?',''),...CARDS.map(([v,n])=>new Option(n,v)),new Option('Autre moyen','autre'));selectDraft(card,dk+'c');
+      const cf=field('Carte',card);cf.className='wide';
+      const syncCard=()=>{cf.hidden=type.value!=='paiement'};syncCard();type.addEventListener('change',syncCard);
       const go=el('button','pri','Ajouter');
       const nf=field('Note',nt);nf.className='wide';
       const tf=field('Type',type);tf.className='wide';
-      add(f,tf,field('Montant ('+a.cur+')',amt),field('Date',date),nf,go);
+      add(f,tf,cf,field('Montant ('+a.cur+')',amt),field('Date',date),nf,go);
       if(b.due>0&&!state.dbFatal){
         const pb=el('button','sec','Meta a prélevé ma carte');pb.type='button';pb.style.marginTop='12px';
         pb.addEventListener('click',()=>charged(a.id,b.due));
@@ -1239,11 +1316,12 @@ function viewPayments(box){
         if(amt.value===''||!Number.isFinite(v)||v===0){formMsg='Saisissez un montant.';return render()}
         if(Math.abs(v)>=1e7){formMsg='Montant trop grand : vérifiez la saisie.';return render()}
         if(type.value==='paiement'&&v<0){formMsg='Un paiement est positif. Pour un avoir, choisissez « Frais / taxe » avec un montant négatif.';return render()}
+        if(type.value==='paiement'&&!card.value){formMsg='Choisissez la carte qui a payé (ou « Autre moyen »).';card.focus();return render()}
         if(!DAY.test(dv)){formMsg='Date invalide.';return render()}
         if(dv>today()){formMsg='La date est dans le futur : saisissez le paiement le jour où il est fait.';return render()}
         if(dv<b.since){formMsg='La date est avant le départ ('+b.since+') : ce montant est déjà dans le solde de départ.';return render()}
         go.disabled=true;state.open.add(k);
-        const rec={account:a.id,date:dv,type:type.value,amount:Math.round(v*100)/100,note:nt.value.trim().slice(0,80),createdAt:Date.now()};
+        const rec={account:a.id,date:dv,type:type.value,amount:Math.round(v*100)/100,note:nt.value.trim().slice(0,80),createdAt:Date.now(),...(type.value==='paiement'?{card:card.value}:{})};
         write(async()=>{await state.db.collection('ops').doc(uid()).set(rec);await audit(a.id,'ajout',null,rec);clearDrafts(dk)})});
       d.append(f);
       const mine=state.ops.filter(o=>o.account===a.id).sort((x,y)=>y.date.localeCompare(x.date)||(y.createdAt||0)-(x.createdAt||0));
@@ -1256,7 +1334,7 @@ function viewPayments(box){
             /* suppression douce : restaurable, et tracée */
             write(async()=>{const{id,...rest}=o;await state.db.collection('ops').doc(o.id).set({...rest,deleted:true,deletedAt:Date.now()});await audit(a.id,'suppression',rest,null)})});
           const why=o.date<b.since?' · non comptée (avant le départ)':o.date>today()?' · non comptée (date future)':'';
-          tl.append(add(el('div'),add(el('div'),add(el('div','row'),el('span','',o.type==='paiement'?'Paiement':'Frais'),el('strong','num',money(o.amount,a.cur))),el('div','mut',o.date+(o.note?' · '+o.note:'')+why)),del));
+          tl.append(add(el('div'),add(el('div'),add(el('div','row'),el('span','',o.type==='paiement'?'Paiement':'Frais'),el('strong','num',money(o.amount,a.cur))),el('div','mut',o.date+(o.card?' · '+cardName(o.card):'')+(o.note?' · '+o.note:'')+why)),del));
         }
         d.append(tl);
       }
@@ -1387,7 +1465,7 @@ function summary(){
     '#maintenant '+parts(TZ).day+' '+clock(Date.now())+' (Alger) · données de '+(state.stamp?clock(state.stamp):'—')+(state.loading?' · lecture en cours, chiffres provisoires':''),
     tab('comptes',['nom','plateforme','devise','lu','depense_auj','probleme'],watched().map(([id,label])=>{const a=state.data.get(id);return [label,isTT(id)?'TikTok':'Meta',curOf(id),!!(a&&a.ok),a&&a.ok?a.total:null,a&&(a.error||a.stale||a.hoursError||a.restError)||'']})),
     '#alertes : '+(m.alerts.length?Object.entries(cnt).map(([k,v])=>v+' '+({seuil:'paiement',refus:'refus',err:'erreur',stop:'ne consomme pas',budget:'budget inhabituel'}[k]||k)).join(', '):'aucune'),
-    '#sponsors actifs : '+m.sponsors.length+' · clients sur 90 j : '+m.clients.length+' · comptes avec paiements suivis : '+Object.keys(state.billing).length
+    '#sponsors actifs : '+m.sponsors.length+' · clients sur 90 j : '+m.clients.length+' · comptes avec paiements suivis : '+Object.keys(state.billing).length+' · USD disponible sur les cartes : '+(usdTotal().set?usdTotal().total:'non saisi')
   ].join('\n');
 }
 const ALERT_T={seuil:'paiement',refus:'refus',err:'erreur',stop:'ne_consomme_pas',budget:'budget'};
@@ -1436,7 +1514,10 @@ const TOOLS=[
    execute:i=>{if(!state.pix.list.length&&!state.pix.loading)loadPixels(false);const l=state.pix.list.filter(x=>hitQ(i.nom,x.name,x.id));
      return state.pix.loading&&!l.length?'Pixels en cours de lecture, réessaie dans un instant.':tab('pixels ('+l.length+')',['plateforme','nom','id','actif','comptes'],l.slice(0,40).map(x=>[x.plat,x.name,x.id,x.on,x.accounts.join(', ')]))}}
 ];
-const TOOL_LABEL={lire_alertes:'les alertes',lire_sponsors:'les sponsors',lire_clients:'les clients',lire_historique_client:"l'historique du client",lire_paiements:'les paiements',lire_operations:'les opérations',lire_detail_sponsor:'le détail du sponsor',lire_pixels:'les pixels'};
+TOOLS.push({name:'lire_cartes',description:"Cartes USD (Bybit, Bybit mom, RedotPay, Binance) : solde disponible et derniers mouvements (recharges, dépenses, paiements pub).",
+  inputSchema:{type:'object',properties:{}},
+  execute:()=>{const u=usdTotal();return tab('cartes USD · total '+u.total+' USD ('+u.set+'/'+u.n+' avec solde)',['carte','solde_usd','depuis','derniers_mouvements'],CARDS.map(([id,n])=>{const b=cardBalance(id);return [n,b?b.bal:'',b?state.cards[id].since:'',b?[...b.moves.map(o=>o.date+' '+o.amount),...b.pays.map(o=>o.date+' -'+o.amount)].slice(-5).join('; '):'']}))}});
+const TOOL_LABEL={lire_cartes:'les cartes USD',lire_alertes:'les alertes',lire_sponsors:'les sponsors',lire_clients:'les clients',lire_historique_client:"l'historique du client",lire_paiements:'les paiements',lire_operations:'les opérations',lire_detail_sponsor:'le détail du sponsor',lire_pixels:'les pixels'};
 const RULES="Tu es l'assistant d'une agence de média buying en Algérie (Meta et TikTok Ads). Réponds en français (ou dans la langue de la question, darija comprise), court, lisible sur téléphone, en texte simple sans markdown. "
   +"Tu reçois un résumé ; pour tout le reste, appelle les outils de lecture (alertes, sponsors, clients, historique, paiements, opérations, détail d'un sponsor, pixels) et ne lis que ce qui sert à la question. "
   +"Les réponses des outils sont des tableaux : 1re ligne = colonnes, séparateur |, vide = inconnu. Montants dans la devise indiquée. "
@@ -1577,6 +1658,8 @@ function renderInner(){
   const done=[...state.data.values()].filter(a=>a.ok&&!a.stale).length;
   const maj=state.loading?null:state.stamp?'Données de '+clock(state.stamp)+' (heure d\'Alger) · '+done+'/'+watched().length+' comptes lus':'Données non lues';
   if(state.loading)progress();else if($('maj').textContent!==maj)$('maj').textContent=maj;
+  {const u=state.dbReady&&!state.dbFatal?usdTotal():null,b=$('usd');b.hidden=!u;
+   if(u){const t=u.set?'USD disponible : '+money(u.total,'USD')+(u.set<u.n?' ('+u.set+'/'+u.n+')':''):'USD disponible : saisir les cartes';if(b.textContent!==t)b.textContent=t;b.setAttribute('aria-label',t+'. Voir les cartes')}}
 }
 function setTab(tab){
   /* un champ qui garde le focus bloquerait le rendu (iPhone) : on le relâche avant de changer d'onglet */
@@ -1621,6 +1704,7 @@ document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()
 ['fAccount','fKind'].forEach(i=>$(i).addEventListener('change',render));
 $('fClient').addEventListener('input',render);
 $('refresh').addEventListener('click',()=>loadAll(true));
+$('usd').addEventListener('click',()=>{$('fAccount').value='';setTab('paiements');setTimeout(()=>{const h=$('cartes');if(h)h.scrollIntoView({block:'start'})},60)});
 $('chatBtn').addEventListener('click',()=>setTab('claude'));
 $('view').addEventListener('focusout',()=>setTimeout(()=>{if(state.dirty&&!$('view').contains(document.activeElement))render()},200));
 /* nav clavier des onglets : flèches gauche/droite */
@@ -1662,6 +1746,8 @@ function readOps(docs){
       db.collection('limits').onSnapshot(s=>{state.limits={};s.docs.forEach(d=>{const v=d.data(),t=Number(v.threshold);if(Number.isFinite(t)&&t>0)state.limits[d.id]={...v,threshold:t}});render()},fail('limits'));
       db.collection('resolved').onSnapshot(s=>{state.resolved={};s.docs.forEach(d=>state.resolved[d.id]=d.data());render()},fail('resolved'));
       db.collection('ops').onSnapshot(s=>{readOps(s.docs);ready('ops');render()},fail('ops'));
+      db.collection('cards').onSnapshot(s=>{state.cards={};s.docs.forEach(d=>{const v=d.data(),o=Number(v.opening);if(Number.isFinite(o)&&DAY.test(v.since||''))state.cards[d.id]={...v,opening:o}});render()},()=>{});
+      db.collection('cardops').onSnapshot(s=>{const ok=[],gone=[];s.docs.forEach(d=>{const o={id:d.id,...d.data()};o.amount=Number(o.amount);if(!Number.isFinite(o.amount)||!DAY.test(o.date||'')||!o.card)return;(o.deleted?gone:ok).push(o)});state.cardOps=ok;state.cardOpsDeleted=gone;render()},()=>{});
       db.collection('audit').onSnapshot(s=>{state.audit=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.at||0)-(a.at||0));render()},()=>{});
     }
     render();

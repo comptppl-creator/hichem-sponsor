@@ -148,7 +148,7 @@ const mcp={callTool:async(server,tool,args,opts)=>{
   return {payload:CFG.stringPayload?JSON.stringify(p):p,cache:{storedAt:Date.now()}};
 }};
 /* fake db */
-const store={billing:{},limits:{},resolved:{},ops:{},audit:{}};
+const store={billing:{},limits:{},resolved:{},ops:{},audit:{},cards:{},cardops:{}};
 if(CFG.seed){for(const [c,v] of Object.entries(CFG.seed))Object.assign(store[c],JSON.parse(JSON.stringify(v)))}
 const subs={};
 const emit=c=>(subs[c]||[]).forEach(cb=>cb({docs:Object.entries(store[c]).map(([id,d])=>({id,data:()=>d}))}));
