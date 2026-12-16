@@ -149,8 +149,12 @@ const ttTool=async(tool,args)=>{
     const y=new Date(Date.parse(t)-D).toISOString().slice(0,10);
     let f;
     if(sd===t&&ed===t)f=g=>g.spend;else if(sd===y&&ed===y)f=g=>g.ySpend;else f=g=>g.spend+g.ySpend*6+50;
-    if(args.data_level==='AUCTION_CAMPAIGN')return ok({list:gs.map(g=>({dimensions:{campaign_id:g.campaign_id},metrics:{spend:'10',impressions:'1000',reach:'800',frequency:'1.2',result:'4',cost_per_result:'2.5'}})),page_info:{total_page:1}});
-    if(args.data_level==='AUCTION_AD')return ok({list:gs.map(g=>({dimensions:{ad_id:'ad'+g.adgroup_id},metrics:{spend:'5',impressions:'500',reach:'400',frequency:'1.1',result:'2',cost_per_result:'2.5',ad_name:'TT ad',adgroup_id:g.adgroup_id}})),page_info:{total_page:1}});
+    /* comme TikTok réel : au niveau campagne, result et cost_per_result valent 0 */
+    const fc=(args.filtering||[]).find(x=>x.field_name==='campaign_ids'),only=fc?JSON.parse(fc.filter_value):null;if(fc)window.__ttFilter=(window.__ttFilter||0)+1;
+    const gsf=only?gs.filter(g=>only.includes(g.campaign_id)):gs;
+    if(args.data_level==='AUCTION_CAMPAIGN')return ok({list:gs.map(g=>({dimensions:{campaign_id:g.campaign_id},metrics:{spend:'10',impressions:'1000',reach:'800',frequency:'1.2',result:CFG.ttCampResult||'0',cost_per_result:'0'}})),page_info:{total_page:1}});
+    if(args.data_level==='AUCTION_AD')return ok({list:gsf.flatMap(g=>[[1,'5','2','2.5'],[2,'3','1','3'],[3,'0','0','0'],[4,'0','0','0']].map(([k,sp,r,c])=>({dimensions:{ad_id:'ad'+k+g.adgroup_id},metrics:{spend:sp,impressions:'500',reach:'400',frequency:'1.1',result:r,cost_per_result:c,ad_name:'TT ad '+k,adgroup_id:g.adgroup_id,campaign_id:g.campaign_id}}))),page_info:{total_page:1}});
+    if(args.data_level==='AUCTION_ADGROUP'&&(args.metrics||[]).includes('result'))return ok({list:gsf.map(g=>({dimensions:{adgroup_id:g.adgroup_id},metrics:{spend:'8',impressions:'1000',reach:'700',frequency:'1.3',result:'3',cost_per_result:'2.67',adgroup_name:g.adgroup_name,campaign_id:g.campaign_id}})),page_info:{total_page:1}});
     return ok({list:gs.filter(f).map(g=>({dimensions:{adgroup_id:g.adgroup_id},metrics:{spend:String(sd===t&&ed===t?g.spend:sd===y&&ed===y?g.ySpend:g.spend+g.ySpend*6+50)}})),page_info:{total_page:1}});
   }
   if(tool==='smart_plus_campaign_get')return ok({list:(ttGroups[id]||[]).map(g=>({campaign_id:g.campaign_id,budget:g.cbudget||0,budget_mode:'BUDGET_MODE_DAY'})),page_info:{total_page:1}});

@@ -203,6 +203,7 @@ dialog#mapdlg::backdrop{background:rgba(0,0,0,.45)}
 button.fix.todo{color:var(--warn)}
 .mapfoot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:10px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 button.linkbtn{background:none;color:var(--acc);padding:8px 0;font-weight:600;margin-right:auto}
+.alert .fix{white-space:nowrap;flex:none;max-width:100%}
 </style>
 </head>
 <body>
@@ -254,7 +255,7 @@ const money=(v,cur='USD')=>{if(!Number.isFinite(v))return '—';let r=Math.round
 const cents=v=>Math.round((Number(v)||0)*100);
 const num=m=>{const v=m&&typeof m==='object'?m.value:m;const n=parseFloat(v);return isNaN(n)?0:n};
 
-const state={tab:'alertes',mcp:undefined,db:undefined,data:new Map(),fresh:new Set(),resolved:{},limits:{},loading:false,done:0,accounts:[],accountsError:'',billing:{},ops:[],dbReady:false,dbError:'',tt:[],ttError:'',spendSince:new Map(),stamp:null,open:new Set(),pix:{key:null,loading:false,list:[],errors:[],q:'',plat:''},sample:null,chat:[],draft:'',busy:null,chatErr:'',detail:null,ana:new Map(),drafts:{},opsDeleted:[],audit:[],dbFatal:false,accountsRead:false,forceSpend:0,armed:null,cards:{},cardOps:[],cardOpsDeleted:[],cardsReady:{cards:false,cardops:false},cardsError:'',busyForms:new Set(),auditLost:0,cardOpen:null,payOrder:null,tabSeq:0,lastModel:null,gen:0,coll:{},settings:null,clientBills:{},receipts:[],receiptsDeleted:[],reminders:[],cspend:new Map(),pageMap:{},mapSel:{},mapOpen:false,mapAll:false,mapAsked:false};
+const state={tab:'alertes',mcp:undefined,db:undefined,data:new Map(),fresh:new Set(),resolved:{},limits:{},loading:false,done:0,accounts:[],accountsError:'',billing:{},ops:[],dbReady:false,dbError:'',tt:[],ttError:'',spendSince:new Map(),stamp:null,open:new Set(),pix:{key:null,loading:false,list:[],errors:[],q:'',plat:''},sample:null,chat:[],draft:'',busy:null,chatErr:'',detail:null,ana:new Map(),drafts:{},opsDeleted:[],audit:[],dbFatal:false,accountsRead:false,forceSpend:0,armed:null,cards:{},cardOps:[],cardOpsDeleted:[],cardsReady:{cards:false,cardops:false},cardsError:'',busyForms:new Set(),auditLost:0,cardOpen:null,payOrder:null,tabSeq:0,lastModel:null,gen:0,coll:{},settings:null,clientBills:{},receipts:[],receiptsDeleted:[],reminders:[],cspend:new Map(),reloading:new Set(),pageMap:{},mapSel:{},mapOpen:false,mapAll:false,mapAsked:false};
 
 /* ---------- temps ---------- */
 function parts(tz,date=new Date()){
@@ -585,17 +586,33 @@ async function ttDetail(d,force){
   const rg=p==='today'?[day,day]:p==='yesterday'?[dayMinus(day,1),dayMinus(day,1)]:p==='last_7d'?[dayMinus(day,7),dayMinus(day,1)]:[dayMinus(day,89),day];
   const known=new Map(((acc&&acc.today)||[]).filter(x=>x.campaign_id===d.campaign_id).map(x=>[x.id,x]));
   const M=['spend','impressions','reach','frequency','result','cost_per_result'];
+  /* lecture limitée à la campagne (avant : toutes les pubs du compte, puis tri) */
+  const only=[{field_name:'campaign_ids',filter_type:'IN',filter_value:JSON.stringify([String(d.campaign_id)])}];
   const rep=async(level,dim,extra)=>{
-    const mk=m=>ttList('report_integrated_get',{advertiser_id:d.account,report_type:'BASIC',data_level:level,dimensions:[dim],metrics:m,start_date:rg[0],end_date:rg[1]},force);
-    try{return await mk([...M,...extra])}catch(e){return await mk(M)}
+    const mk=(m,f)=>ttList('report_integrated_get',{advertiser_id:d.account,report_type:'BASIC',data_level:level,dimensions:[dim],metrics:m,start_date:rg[0],end_date:rg[1],...(f?{filtering:only}:{})},force);
+    try{return await mk([...M,...extra],true)}catch(e){try{return await mk([...M,...extra],false)}catch(e2){return await mk(M,false)}}
   };
-  const [sets,ads,tot]=await Promise.all([rep('AUCTION_ADGROUP','adgroup_id',['adgroup_name']),rep('AUCTION_AD','ad_id',['ad_name','adgroup_id']),rep('AUCTION_CAMPAIGN','campaign_id',[])]);
+  const [sets,ads,tot]=await Promise.all([rep('AUCTION_ADGROUP','adgroup_id',['adgroup_name','campaign_id']),rep('AUCTION_AD','ad_id',['ad_name','adgroup_id','campaign_id']),rep('AUCTION_CAMPAIGN','campaign_id',[])]);
   const mk=(r,id,name,extra)=>{const m=r.metrics||{},n=fl(m.result),c=fl(m.cost_per_result);return {id,name,spend:num(m.spend),nr:n,cost:n>0?c:null,ind:'',imp:fl(m.impressions),reach:fl(m.reach),freq:fl(m.frequency),adset:'',adsetName:'',st:null,...extra}};
+  /* appartenance à la campagne : par l'identifiant de campagne renvoyé (pubs à plusieurs, groupes hors Smart+), sinon par les ad groups connus */
+  const inCamp=(m,ag)=>m&&m.campaign_id?String(m.campaign_id)===String(d.campaign_id):known.has(ag);
   const out={sets:[],ads:[],tot:null,trunc:[sets,ads,tot].some(x=>x.truncated)};
-  for(const r of sets){const id=String(r.dimensions.adgroup_id),k=known.get(id);if(!k)continue;const s=TTSTAT[k.delivery&&k.delivery.status]||['',''];out.sets.push(mk(r,id,k.name||(r.metrics&&r.metrics.adgroup_name)||id,{st:[s[0],s[1],'']}))}
-  for(const r of ads){const ag=String((r.metrics&&r.metrics.adgroup_id)||''),k=known.get(ag);if(!k)continue;out.ads.push(mk(r,String(r.dimensions.ad_id),(r.metrics&&r.metrics.ad_name)||'Pub '+r.dimensions.ad_id,{adset:ag,adsetName:k.name||''}))}
-  const tr=tot.find(r=>String(r.dimensions.campaign_id)===d.campaign_id);
+  const setName=new Map();
+  for(const r of sets){const id=String(r.dimensions.adgroup_id),m=r.metrics||{};if(!inCamp(m,id))continue;if(!(num(m.spend)>0)&&!(fl(m.result)>0)&&!known.has(id))continue;const k=known.get(id),s=TTSTAT[k&&k.delivery&&k.delivery.status]||['',''];
+    const nm=(k&&k.name)||m.adgroup_name||id;setName.set(id,nm);out.sets.push(mk(r,id,nm,{st:k?[s[0],s[1],'']:null}))}
+  for(const r of ads){const m=r.metrics||{},ag=String(m.adgroup_id||'');if(!inCamp(m,ag))continue;
+    /* pubs sans dépense ni résultat sur la période (souvent des dizaines en Smart+) : non listées */
+    if(!(num(m.spend)>0)&&!(fl(m.result)>0)){out.idle=(out.idle||0)+1;continue}
+    out.ads.push(mk(r,String(r.dimensions.ad_id),m.ad_name||'Pub '+r.dimensions.ad_id,{adset:ag,adsetName:setName.get(ag)||(known.get(ag)||{}).name||''}))}
+  const tr=tot.find(r=>String(r.dimensions.campaign_id)===String(d.campaign_id));
   if(tr)out.tot=mk(tr,d.campaign_id,d.name,{});
+  /* TikTok renvoie 0 résultat au niveau campagne : total = somme des ad groups (sinon des pubs), coût = dépense ÷ résultats */
+  if(out.tot&&!(out.tot.nr>0)){
+    const src=out.sets.length?out.sets:out.ads,n=src.reduce((x,y)=>x+(y.nr||0),0);
+    if(n>0){out.tot.nr=n;out.tot.cost=out.tot.spend/n}else{out.tot.nr=src.length&&src.every(x=>x.nr===0)?0:out.tot.nr;out.tot.cost=null}
+  }
+  if(!out.tot&&out.sets.length){const sp=out.sets.reduce((x,y)=>x+y.spend,0),n=out.sets.reduce((x,y)=>x+(y.nr||0),0);
+    out.tot={id:d.campaign_id,name:d.name,spend:sp,nr:n,cost:n>0?sp/n:null,ind:'',imp:out.sets.reduce((x,y)=>x+(y.imp||0),0),reach:null,freq:null,adset:'',adsetName:'',st:null}}
   if(ads.length&&!ads.some(r=>r.metrics&&r.metrics.adgroup_id))out.note="TikTok ne relie pas les pubs à leur ad group dans cette lecture.";
   return out;
 }
@@ -634,6 +651,7 @@ function viewDetail(box){
     box.append(add(el('div','box'),add(el('div','kp'),...tiles.map(([l,v])=>add(el('div'),el('b','num',v),el('span','',l))))));
   }
   if(r.note)box.append(note(r.note));
+  if(r.idle)box.append(el('p','mut',r.idle+' pub(s) sans dépense sur la période non affichée(s).'));
   if(r.trunc)box.append(note('Liste incomplète.'));
   if(!r.sets.length&&!r.ads.length){box.append(empty('Aucune dépense sur cette période.'));return}
   const by=new Map();for(const a of r.ads){if(!by.has(a.adset))by.set(a.adset,[]);by.get(a.adset).push(a)}
@@ -791,7 +809,9 @@ function model(){
       const last=a.hours&&a.hours.has(id)?a.hours.get(id):null;
       const sp={raw:b,life:L,trend:'new',usual:0,account:a.id,accountName:a.label,cur,client:c,id,campaign:b.campaign,name:b.name,daily:d,today:sToday,yesterday:sYes,last,start:b.start,end:b.end,alerts:[]};
       sponsors.push(sp);
-      const push=(level,kind,title,detail)=>{const al={level,kind,title,detail,sp,client:c,account:a.id,accountName:a.label};alerts.push(al);sp.alerts.push(al)};
+      /* « C'est réglé » : arrêt valable pour la journée du compte ; budget jusqu'à ce que le budget change */
+      const push=(level,kind,title,detail)=>add_({level,kind,title,detail,sp,client:c,account:a.id,accountName:a.label,
+        key:(kind==='budget'?'bud_':'stop_')+a.id+'_'+id,ids:[id],sig:kind==='budget'?title+'|'+Math.round((d||0)*100):title+'|'+accNow.day},[sp]);
 
       const prev=c.hist.filter(h=>h.campaign_id!==b.campaign_id&&h.tt===isTT(a.id)&&h.cur===cur&&h.perDay).map(h=>h.perDay);
       if(d&&prev.length>=2){
@@ -843,21 +863,21 @@ function model(){
     const {a,th,due,b}=t;
     if(due===null){
       /* seuil configuré mais dette non calculable : on le dit, au lieu de se taire */
-      if(b&&b.error||state.dbFatal)alerts.push({level:'o',kind:'seuil',title:'Dette non calculée',detail:'Seuil '+money(th,a.cur)+' : '+(state.dbFatal?'registre non lu':'dépense non lue ('+b.error+')')+'. Vérifiez à la main.',client:null,account:a.id,accountName:a.name,sp:null});
+      if(b&&b.error||state.dbFatal)add_({level:'o',kind:'seuil',title:'Dette non calculée',detail:'Seuil '+money(th,a.cur)+' : '+(state.dbFatal?'registre non lu':'dépense non lue ('+b.error+')')+'. Vérifiez à la main.',client:null,account:a.id,accountName:a.name,sp:null,key:'nd_'+a.id,ids:[a.id],sig:state.dbFatal?'db':String(b.error).slice(0,60)},[]);
       continue;
     }
     if(!t.near)continue;
-    alerts.push({level:t.over?'r':'o',kind:'seuil',title:t.over?'Seuil de paiement atteint':'Proche du seuil de paiement',
+    add_({level:t.over?'r':'o',kind:'seuil',title:t.over?'Seuil de paiement atteint':'Proche du seuil de paiement',key:'th_'+a.id,ids:[a.id],sig:(t.over?'over':'near')+'|'+th,
       detail:money(due,a.cur)+' dû sur '+money(th,a.cur)+' ('+t.pct+' %)'+(!t.over?', reste '+money(t.left,a.cur):'')+(b.manualOnly?'. Dépense du compte non comptée':''),
-      client:null,account:a.id,accountName:a.name,sp:null,due,cur:a.cur,r:t.ratio});
+      client:null,account:a.id,accountName:a.name,sp:null,due,cur:a.cur,r:t.ratio},[]);
   }
   /* cartes USD : couvrent-elles les prélèvements prévus sur 7 jours ? */
   if(cardsOk()){
     const u=usdTotal();
     if(u.set){
       const f=forecast(sponsors);
-      if(u.neg)alerts.push({level:'r',kind:'seuil',title:'Carte en solde négatif',detail:u.neg+' carte(s) sous zéro : corrigez avec votre relevé.',client:null,account:null,accountName:'Cartes USD',sp:null,cards:true,r:9});
-      else if(f.need7>u.total)alerts.push({level:'o',kind:'seuil',title:'Cartes USD à recharger',detail:'Prélèvements prévus sur 7 jours ≈ '+money(f.need7,'USD')+', disponible '+money(u.total,'USD')+' : il manque ≈ '+money(f.need7-u.total,'USD')+'.',client:null,account:null,accountName:'Cartes USD',sp:null,cards:true,r:0.5});
+      if(u.neg)add_({level:'r',kind:'seuil',title:'Carte en solde négatif',detail:u.neg+' carte(s) sous zéro : corrigez avec votre relevé.',client:null,account:null,accountName:'Cartes USD',sp:null,cards:true,r:9,key:'cards_neg',ids:['cards'],sig:String(u.neg)},[]);
+      else if(f.need7>u.total)add_({level:'o',kind:'seuil',key:'cards_low',ids:['cards'],sig:String(Math.ceil((f.need7-u.total)/50)),title:'Cartes USD à recharger',detail:'Prélèvements prévus sur 7 jours ≈ '+money(f.need7,'USD')+', disponible '+money(u.total,'USD')+' : il manque ≈ '+money(f.need7-u.total,'USD')+'.',client:null,account:null,accountName:'Cartes USD',sp:null,cards:true,r:0.5},[]);
     }
   }
   const order={seuil:-1,refus:0,err:1,stop:2,budget:3};
@@ -910,6 +930,14 @@ const accountsRows=()=>watched().filter(w=>inScope(w[0])).map(w=>{const a=state.
 const accountsTotal=()=>sum(accountsRows(),r=>r.v);
 const waiting=()=>state.loading?'Lecture des comptes en cours…':null;
 
+/* bouton « C'est réglé » : l'alerte est masquée tant que rien ne change (voir stillResolved) */
+function doneBtn(a){
+  const b=add(el('button','fix'),icon('ok'),el('span','',"C'est réglé"));b.type='button';
+  b.setAttribute('aria-label',"C'est réglé : "+a.title+' · '+(a.client?a.client.name:a.accountName));
+  if(state.dbFatal||!state.dbReady)b.disabled=true;
+  b.addEventListener('click',()=>{b.disabled=true;write(()=>state.db.collection('resolved').doc(a.key).set({ids:a.ids,at:Date.now(),day:parts(TZ).day,sig:a.sig||''}))});
+  return b;
+}
 function viewAlerts(box,m){
   if(!fa()&&!fc()&&!fk())box.append(todayBox(m));
   const base=m.alerts.filter(a=>match(a.account,a.client,a.sp&&a.sp.name,a.sp&&a.sp.campaign)),cov=coverage();
@@ -938,14 +966,15 @@ function viewAlerts(box,m){
     box.append(go);
   }
   if(fk()){const all=el('button','sec','Afficher toutes les alertes');all.type='button';all.style.cssText='width:100%;margin-top:8px';all.addEventListener('click',()=>{$('fKind').value='';render()});box.append(all)}
-  const endl=fk()?[]:endingSoon(m).filter(x=>match(x.s.account,x.s.client,x.s.name,x.s.campaign));
+  const endAll=fk()?[]:endingSoon(m).filter(x=>match(x.s.account,x.s.client,x.s.name,x.s.campaign)).map(x=>({...x,al:{key:'end_'+x.s.account+'_'+x.s.id,ids:[x.s.id],sig:String(x.s.end||''),title:'Fin proche, à renouveler',client:x.s.client,accountName:x.s.accountName,account:x.s.account}}));
+  const endl=endAll.filter(x=>!stillResolved(x.al)),endGone=endAll.filter(x=>stillResolved(x.al)).map(x=>x.al);
   if(endl.length){
     const g=el('div','group');
-    for(const x of endl)add(g,add(el('div','alert'),add(el('span','dot g'),icon('ok')),add(el('div'),el('div','t',x.s.client.name),el('div','','Fin dans '+leftTxt(x.left)+', campagne performante'),el('div','mut',x.why+' · '+x.s.name),el('div','mut','Compte '+x.s.accountName+' · fin '+x.s.end.slice(0,10)+' : proposer le renouvellement'))));
+    for(const x of endl)add(g,add(el('div','alert'),add(el('span','dot g'),icon('ok')),add(el('div'),el('div','t',x.s.client.name),el('div','','Fin dans '+leftTxt(x.left)+', campagne performante'),el('div','mut',x.why+' · '+x.s.name),el('div','mut','Compte '+x.s.accountName+' · fin '+x.s.end.slice(0,10)+' : proposer le renouvellement'),state.db?doneBtn(x.al):null)));
     add(box,el('h2','','Fin proche, à renouveler ('+endl.length+')'),g);
   }
   if(formMsg)box.append(note(formMsg));
-  const gone=m.hidden.filter(a=>match(a.account,a.client)&&(!fk()||a.kind===fk()));
+  const gone=[...m.hidden.filter(a=>match(a.account,a.client)&&(!fk()||a.kind===fk())),...endGone];
   const hiddenBox=()=>{
     if(!gone.length)return;
     const d=el('details','box');d.style.marginTop='16px';d.open=state.open.has('gone');
@@ -964,18 +993,16 @@ function viewAlerts(box,m){
     const group=el('div','group');
     for(const a of g){
       let fix=null;
-      if(a.key&&state.db){
-        fix=add(el('button','fix'),icon('ok'),el('span','',"C'est réglé"));fix.type='button';
-        fix.addEventListener('click',()=>{fix.disabled=true;write(()=>state.db.collection('resolved').doc(a.key).set({ids:a.ids,at:Date.now(),day:parts(TZ).day,sig:a.sig||''}))});
-      }
+      if(a.key&&state.db)fix=doneBtn(a);
       if(a.kind==='seuil'){
-        fix=el('div','row');fix.style.cssText='justify-content:flex-start;gap:8px;flex-wrap:wrap';
+        const ok=fix;fix=el('div','row');fix.style.cssText='justify-content:flex-start;gap:8px;flex-wrap:wrap';
         if(a.cards){const vb=el('button','fix','Voir les cartes');vb.type='button';vb.addEventListener('click',()=>$('usd').click());fix.append(vb)}
         else{
           if(a.due>0&&state.db&&!state.dbFatal){const pb=el('button','fix pri',(isTT(a.account)?'TikTok':'Meta')+' a prélevé');pb.type='button';pb.addEventListener('click',()=>charged(a.account,a.due));fix.append(pb)}
           const vb=el('button','fix','Voir');vb.type='button';vb.setAttribute('aria-label','Voir le paiement de '+a.accountName);
           vb.addEventListener('click',()=>{state.open.add('pay'+a.account);$('fAccount').value='';setTab('paiements')});fix.append(vb);
         }
+        if(ok)fix.append(ok);
       }
       add(group,add(el('div','alert'),add(el('span','dot '+a.level),icon(ic)),
         add(el('div'),el('div','t',a.client?a.client.name:a.accountName),el('div','',a.title),a.detail?el('div','mut',a.detail):null,a.client?el('div','mut','Compte '+a.accountName):null,fix)));
@@ -987,7 +1014,7 @@ function viewAlerts(box,m){
 
 function accountBars(list){
   const ids=watched().filter(w=>inScope(w[0]));
-  const rows=ids.map(([id,label])=>{const a=state.data.get(id),l=list.filter(s=>s.account===id);return {label,a,cur:curOf(id),ok:!!(a&&a.ok),n:l.length,spend:a&&a.ok&&!fc()&&!fk()?a.total:sum(l,s=>s.today),day:sum(l,s=>s.daily),free:a&&a.ok&&!fc()&&!fk()?a.total-sum(l.filter(s=>s.daily),s=>s.today):sum(l.filter(s=>!s.daily),s=>s.today)}});
+  const rows=ids.map(([id,label])=>{const a=state.data.get(id),l=list.filter(s=>s.account===id);return {id,label,a,cur:curOf(id),ok:!!(a&&a.ok),n:l.length,spend:a&&a.ok&&!fc()&&!fk()?a.total:sum(l,s=>s.today),day:sum(l,s=>s.daily),free:a&&a.ok&&!fc()&&!fk()?a.total-sum(l.filter(s=>s.daily),s=>s.today):sum(l.filter(s=>!s.daily),s=>s.today)}});
   /* échelle commune seulement entre comptes de même devise */
   const maxBy={};for(const r of rows.filter(r=>r.ok))maxBy[r.cur]=Math.max(maxBy[r.cur]||0,r.spend,r.day);
   const card=el('div','box');
@@ -997,7 +1024,7 @@ function accountBars(list){
     const val=!r.ok?(state.loading&&!r.a?'Lecture…':'Non lu'):money(r.spend,r.cur)+' / '+money(r.day,r.cur);
     d.append(add(el('div','row'),el('span','',r.label+(r.ok&&r.a.truncated?' (incomplet)':'')+(r.ok&&r.a.stale?' (données de '+(r.a.at?clock(r.a.at):'—')+')':'')),!r.ok&&!(state.loading&&!r.a)?chip('o','warn',val):el('span','num',val)));
     if(r.ok){const max=maxBy[r.cur];const t=add(el('div','track'),bar('ghost',r.day,max),bar('spent',r.spend,max));t.setAttribute('aria-hidden','true');d.append(t)}
-    else d.append(el('div','hatch'));
+    else{d.append(el('div','hatch'));if(!(state.loading&&!r.a)&&state.mcp)d.append(retryBtn(r.id,'Relire ce compte'))}
     if(r.ok&&r.free>=.005)d.append(el('div','mut','Dont '+money(r.free,r.cur)+' sans budget propre, en pause ou terminés'));
     card.append(d);
   }
@@ -2384,19 +2411,26 @@ function renderInner(){
   const notes=$('notes');notes.replaceChildren();
   if(state.mcp===null)notes.append(note('Les données publicitaires ne sont pas disponibles dans cette vue. Ouvrez l\'application sur claude.ai avec « meta ads » et « TikTok for Business » connectés.'+(state.mcpError?' ('+state.mcpError+')':'')));
   if(formMsg&&!pay&&state.tab!=='alertes')notes.append(note(formMsg));
-  if(state.ttError)notes.append(note('TikTok non lu. '+state.ttError));
+  if(state.ttError){const n=note('TikTok non lu. '+state.ttError);n.lastChild.append(retryBtn('tt','Relire TikTok'));notes.append(n)}
   if(state.accountsError&&pay)notes.append(note('Liste complète des comptes non lue : '+state.accountsError));
   if(!pay&&!solo){
-    const lines=[];
+    /* un problème par compte, avec « Relire ce compte » : seul ce compte est relu */
+    const box=el('div'),info=[];
     for(const a of state.data.values()){
-      if(a.error)lines.push(a.label+' : non lu. '+a.error);
-      else if(a.stale)lines.push(a.label+' : lecture échouée ('+a.stale+'). Chiffres de '+(a.at?clock(a.at):'la lecture précédente')+' affichés.');
-      else if(a.truncated)lines.push(a.label+' : liste incomplète.');
-      if(a.restError)lines.push(a.label+' : '+a.restError);
-      if(a.hoursError)lines.push(a.label+' : '+a.hoursError);
-      if(a.unknown)lines.push(a.label+' : '+a.unknown+' groupe(s) hors Smart+ avec dépense sur 90 jours, non surveillé(s)'+(a.unknownSpend>=.005?' (dont '+money(a.unknownSpend,a.cur)+" aujourd'hui)":'')+'. Le connecteur TikTok autorisé ne lit que les groupes Smart+.');
+      const L=[];let retry=false;
+      if(a.error){L.push(a.label+' : non lu. '+a.error);retry=true}
+      else if(a.stale){L.push(a.label+' : lecture échouée ('+a.stale+'). Chiffres de '+(a.at?clock(a.at):'la lecture précédente')+' affichés.');retry=true}
+      else if(a.truncated)L.push(a.label+' : liste incomplète.');
+      if(a.restError){L.push(a.label+' : '+a.restError);retry=true}
+      if(a.hoursError){L.push(a.label+' : '+a.hoursError);retry=true}
+      if(retry){const n=note(...L);n.lastChild.append(retryBtn(a.id,'Relire ce compte'));box.append(n)}
+      else info.push(...L);
+      if(a.unknown)info.push(a.label+' : '+a.unknown+' groupe(s) hors Smart+ avec dépense sur 90 jours, non surveillé(s)'+(a.unknownSpend>=.005?' (dont '+money(a.unknownSpend,a.cur)+" aujourd'hui)":'')+'. Le connecteur TikTok autorisé ne lit que les groupes Smart+.');
     }
-    if(lines.length)notes.append(note(...lines));
+    /* comptes Meta jamais lus (lecture interrompue) */
+    if(!state.loading&&state.mcp&&state.lastLoad)for(const [id,label] of WATCHED)if(!state.data.has(id)){const n=note(label+' : non lu.');n.lastChild.append(retryBtn(id,'Relire ce compte'));box.append(n)}
+    if(info.length)box.append(note(...info));
+    if(box.childNodes.length)notes.append(...box.childNodes);
   }
   view.replaceChildren();
   if(state.tab==='alertes')viewAlerts(view,m);
@@ -2424,6 +2458,42 @@ function setTab(tab){
   state.tab=tab;state.tabSeq++;formMsg='';formAt=null;render();window.scrollTo(0,0);
 }
 
+/* relire UN compte (Meta ou TikTok) sans relancer toute la lecture */
+function retryBtn(id,label){
+  const busy=state.reloading.has(id),b=el('button','fix',busy?'Lecture…':label);b.type='button';b.dataset.retry=id;
+  b.disabled=busy||state.loading||!state.mcp;
+  if(state.loading&&!busy)b.title='Lecture générale en cours';
+  b.addEventListener('click',()=>id==='tt'?reloadTikTok():reloadAccount(id));
+  return b;
+}
+async function reloadAccount(id){
+  if(!state.mcp||state.loading||state.reloading.has(id))return;
+  state.reloading.add(id);render();
+  const prev=state.data.get(id),tt=state.tt.find(a=>a.id===id),w=WATCHED.find(x=>x[0]===id)||[id,(prev&&prev.label)||id],label=tt?tt.name:w[1];
+  let r;
+  try{
+    r=tt?await withTimeout(loadTikTok(tt,true),90000).catch(e=>({id,label,tt:true,ok:false,error:friendly(e,TT)}))
+       :await withTimeout(loadAccount(w,true,prev),75000).catch(e=>({id,label,tt:false,ok:false,error:friendly(e)}));
+    if(!r.ok&&prev&&prev.ok&&prev.today)r={...prev,stale:r.error||'lecture échouée',error:''};
+    state.data.set(id,r);state.fresh.add(id);render();
+    if(r.ok&&!r.stale){r.hoursError='';await withTimeout(Promise.all([(r.tt?loadTikTokHours:loadHours)(r,true),r.tt?null:loadRest(r,true)]),60000).catch(e=>{r.restError=r.restError||friendly(e)})}
+    save();
+  }finally{
+    state.reloading.delete(id);
+    const okNow=r&&r.ok&&!r.stale&&!r.restError&&!r.hoursError;
+    toast(okNow?'✓ '+label+' relu':'✗ '+label+' : '+((r&&(r.stale||r.error||r.restError||r.hoursError))||'lecture échouée'));
+    render();
+  }
+}
+async function reloadTikTok(){
+  if(!state.mcp||state.loading||state.reloading.has('tt'))return;
+  state.reloading.add('tt');render();
+  try{
+    await withTimeout(loadTikTokAll(true),120000).catch(e=>{state.ttError='TikTok : '+friendly(e)});
+    await Promise.all([...state.data.values()].filter(a=>a.tt&&a.ok&&!a.stale).map(a=>withTimeout(loadTikTokHours(a,true),60000).catch(()=>{})));
+    save();
+  }finally{state.reloading.delete('tt');toast(state.ttError?'✗ TikTok : '+state.ttError:'✓ TikTok relu');render()}
+}
 async function loadAll(force){
   if(!state.mcp||state.loading)return;
   state.loading=true;state.fresh=new Set();state.done=0;$('refresh').disabled=true;const gen=++state.gen;
