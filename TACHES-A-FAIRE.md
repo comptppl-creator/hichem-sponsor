@@ -36,3 +36,21 @@ Demande du dirigeant, copiée **mot pour mot** (fautes de frappe conservées) po
 - [ ] **Règle absolue** : aucun mot de la demande ne doit être oublié, perdu ou ignoré.
 - [ ] **Toutes** les tâches doivent être faites ; **confirmer par « OK »**.
 - [ ] Demander **maintenant** les autorisations supplémentaires nécessaires.
+
+## Réponses du dirigeant aux autorisations (17/12/2026)
+
+| # | Question | Réponse |
+|---|---|---|
+| 1 | Créer le dépôt privé `hichem-crm` dans `comptppl-creator` | **Oui** — créé : `comptppl-creator/hichem-crm` (privé) |
+| 2 | Accès en écriture à `sps-dz/hichem` (CRM actuel) | **Oui** — attaché ; n'y écrire qu'avec l'accord du dirigeant |
+| 3 | Le dirigeant crée un nouveau projet Firebase et donne la config web (apiKey, projectId, appId) | **Oui** — **EN ATTENTE** : config pas encore reçue |
+| 4 | Migrer les données actuelles vers le nouveau CRM | **Oui** — export ou clé de compte de service à fournir (via formulaire sécurisé) ; **EN ATTENTE** |
+| 5 | Tests sur données fictives uniquement | **Non** → **fictives + COPIE des vraies données dans le nouveau projet Firebase** (jamais sur l'ancien CRM) |
+| 6 | Où tourne le super agent | **A : tâches planifiées** dans Claude, connecteurs actuels, sans clé |
+| 7 | Accord avant dépenses pub, envoi d'e-mails, push de code | **Oui, demander** (lecture/analyse libres) |
+| 8 | Profil de l'agent dans le dépôt privé | **Non** → ne **stocker aucun profil** (infos personnelles/entreprise) dans un dépôt |
+| 9 | Heure du reset du quota | « Dans 4h10 » après le 17/12/2026 00:57 UTC → relance programmée à **05:08 UTC** (`trig_014seScm1xqvhJV5LLvXsVUE`) |
+
+## Points ouverts au lancement
+- Obtenir la config Firebase (réponse 3) et les données à migrer (réponse 4).
+- Super agent : comme le profil ne va pas dans un dépôt, utiliser la mémoire de Claude / les connecteurs ; ne pas écrire d'infos personnelles dans les fichiers.
