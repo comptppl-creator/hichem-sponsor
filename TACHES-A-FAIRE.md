@@ -55,3 +55,11 @@ Demande du dirigeant, copiée **mot pour mot** (fautes de frappe conservées) po
 - Config Firebase reçue ; Authentication et Firestore activés par le dirigeant (17/12/2026).
 - Migration : **méthode retenue (la plus simple, choisie le 17/12/2026)** = écran « Importer mes anciennes données » dans le nouveau CRM : le dirigeant télécharge la sauvegarde de l'ancien CRM puis la choisit dans le nouveau. Aucune clé ni réglage Google Cloud. (Le dirigeant avait refusé la variante « clé de service » comme trop compliquée.)
 - Super agent : comme le profil ne va pas dans un dépôt, utiliser la mémoire de Claude / les connecteurs ; ne pas écrire d'infos personnelles dans les fichiers.
+
+## Essai à blanc technique (17/12/2026)
+- Émulateur Firestore : **OK avec `firebase-tools@13`** (la dernière version exige Java 25, absent ici). Écriture + relecture testées.
+- Navigateur de test (Playwright) : OK.
+- `new-crm-2027` joignable (403 sans connexion = normal) ; connexion réelle non testée.
+- Écriture dans `comptppl-creator/hichem-crm` : OK.
+- Non vérifié : tâches planifiées du super agent, connecteurs Meta/TikTok/Gmail, reconstruction elle-même.
+- À faire par le dirigeant : publier les règles Firestore (préparées dans `hichem-crm`) ; sauvegarde de l'ancien CRM + import dans le nouveau.
