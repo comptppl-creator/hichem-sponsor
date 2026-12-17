@@ -52,5 +52,6 @@ Demande du dirigeant, copiée **mot pour mot** (fautes de frappe conservées) po
 | 9 | Heure du reset du quota | « Dans 4h10 » après le 17/12/2026 00:57 UTC → relance programmée à **05:08 UTC** (`trig_014seScm1xqvhJV5LLvXsVUE`) |
 
 ## Points ouverts au lancement
-- Config Firebase reçue ; Authentication et Firestore activés par le dirigeant (17/12/2026). Reste : les données à migrer (réponse 4).
+- Config Firebase reçue ; Authentication et Firestore activés par le dirigeant (17/12/2026).
+- Migration : la clé de compte de service ne peut pas passer par le formulaire sécurisé (elle doit exister dans le bac à sable) → **méthode retenue : écran « Importer mes anciennes données » dans le nouveau CRM** (connexion du dirigeant + fichier de sauvegarde de l'ancien CRM, lecture seule de l'ancien, aucun secret). À confirmer par le dirigeant.
 - Super agent : comme le profil ne va pas dans un dépôt, utiliser la mémoire de Claude / les connecteurs ; ne pas écrire d'infos personnelles dans les fichiers.
