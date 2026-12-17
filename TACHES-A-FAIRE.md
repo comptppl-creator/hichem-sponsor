@@ -47,7 +47,7 @@ Demande du dirigeant, copiée **mot pour mot** (fautes de frappe conservées) po
 | 4 | Migrer les données actuelles vers le nouveau CRM | **Oui** — export ou clé de compte de service à fournir (via formulaire sécurisé) ; **EN ATTENTE** |
 | 5 | Tests sur données fictives uniquement | **Non** → **fictives + COPIE des vraies données dans le nouveau projet Firebase** (jamais sur l'ancien CRM) |
 | 6 | Où tourne le super agent | **A : tâches planifiées** dans Claude, connecteurs actuels, sans clé |
-| 7 | Accord avant dépenses pub, envoi d'e-mails, push de code | **Oui, demander** (lecture/analyse libres) |
+| 7 | Accord avant les actions du super agent | **MIS À JOUR 17/12/2026** : accord demandé **uniquement** pour Meta Ads et TikTok Ads (lancement, coupure, budget, etc.). **Carte blanche pour tout le reste** (Gmail, GitHub, code, CRM…). Lecture/analyse des pubs : libre. |
 | 8 | Profil de l'agent dans le dépôt privé | **Non** → ne **stocker aucun profil** (infos personnelles/entreprise) dans un dépôt |
 | 9 | Heure du reset du quota | « Dans 4h10 » après le 17/12/2026 00:57 UTC → relance programmée à **05:08 UTC** (`trig_014seScm1xqvhJV5LLvXsVUE`) |
 
